@@ -331,3 +331,140 @@ test('Recurring templates, day clamping, idempotent generation, and backup compa
   state = Core.deleteRecurringTemplate(state, rec2.template.id);
   assert.equal(state.recurringTemplates.length, 1);
 });
+
+test('Due date semaphore, category budgets, and wallet summary', () => {
+  assert.equal(Core.getDueInfo('2026-11-30', '2026-12-02').level, 'overdue');
+  assert.equal(Core.getDueInfo('2026-11-30', '2026-12-02').label, 'Venció hace 2 días');
+  assert.equal(Core.getDueInfo('2026-12-02', '2026-12-02').level, 'today');
+  assert.equal(Core.getDueInfo('2026-12-03', '2026-12-02').label, 'Vence mañana');
+  assert.equal(Core.getDueInfo('2026-12-05', '2026-12-02').level, 'soon');
+  assert.equal(Core.getDueInfo('2026-12-20', '2026-12-02').level, 'upcoming');
+
+  let state = Core.createInitialState();
+  state = Core.setCategoryBudget(state, 'ocio', 100000);
+  state = Core.setCategoryBudget(state, 'alimentacion', 200000);
+  state = Core.setCategoryBudget(state, 'transporte', 100000);
+
+  state = Core.addTransaction(state, {
+    type: 'income',
+    amount: 1000000,
+    categoryId: 'salario',
+    date: '2026-12-01',
+    paymentMethod: 'nequi',
+  }).state;
+  state = Core.addTransaction(state, {
+    type: 'expense',
+    amount: 120000,
+    categoryId: 'ocio',
+    date: '2026-12-02',
+    paymentMethod: 'credito',
+  }).state;
+  state = Core.addTransaction(state, {
+    type: 'expense',
+    amount: 170000,
+    categoryId: 'alimentacion',
+    date: '2026-12-02',
+    paymentMethod: 'nequi',
+  }).state;
+  state = Core.addTransaction(state, {
+    type: 'expense',
+    amount: 50000,
+    categoryId: 'transporte',
+    date: '2026-12-02',
+    paymentMethod: 'efectivo',
+  }).state;
+
+  const breakdown = Core.computeCategoryBreakdown(
+    state.transactions,
+    state.categories,
+    'expense',
+    state.budgets
+  );
+  const ocio = breakdown.find((b) => b.categoryId === 'ocio');
+  const alim = breakdown.find((b) => b.categoryId === 'alimentacion');
+  const transp = breakdown.find((b) => b.categoryId === 'transporte');
+  assert.equal(ocio.budgetStatus, 'over');
+  assert.equal(alim.budgetStatus, 'warn');
+  assert.equal(transp.budgetStatus, 'ok');
+
+  const wallets = Core.computeWalletSummary(state.transactions);
+  const nequi = wallets.find((w) => w.id === 'nequi');
+  const credito = wallets.find((w) => w.id === 'credito');
+  assert.equal(nequi.balance, 830000);
+  assert.equal(credito.expense, 120000);
+
+  const onlyNequi = Core.filterTransactions(state.transactions, { paymentMethod: 'nequi' });
+  assert.equal(onlyNequi.length, 2);
+
+  state = Core.setCategoryBudget(state, 'ocio', 0);
+  assert.equal(state.budgets.ocio, undefined);
+});
+
+test('6-month evolution, month comparison, goals/debts, and backup roundtrip', () => {
+  let state = Core.createInitialState();
+
+  const debt = Core.addGoalOrDebt(state, {
+    kind: 'debt',
+    title: 'Crédito moto',
+    targetAmount: 1000000,
+    initialPaid: 200000,
+    totalInstallments: 10,
+    completedInstallments: 2,
+  });
+  state = debt.state;
+
+  state = Core.addTransaction(state, {
+    type: 'expense',
+    amount: 300000,
+    categoryId: 'deudas',
+    date: '2026-11-15',
+    status: 'executed',
+    paymentMethod: 'banco',
+    goalId: debt.goal.id,
+  }).state;
+
+  state = Core.addTransaction(state, {
+    type: 'expense',
+    amount: 100000,
+    categoryId: 'deudas',
+    date: '2026-12-15',
+    status: 'pending',
+    paymentMethod: 'banco',
+    goalId: debt.goal.id,
+  }).state;
+
+  // Pending transaction must NOT advance progress yet
+  let progress = Core.computeGoalsProgress(state.goalsDebts, state.transactions);
+  assert.equal(progress[0].paidAmount, 500000);
+  assert.equal(progress[0].paidInstallments, 3);
+  assert.equal(progress[0].percentage, 50);
+
+  // Marking it executed advances both amount and installments
+  const pendingTx = state.transactions.find((t) => t.status === 'pending');
+  state = Core.updateTransaction(state, pendingTx.id, { status: 'executed' }).state;
+  progress = Core.computeGoalsProgress(state.goalsDebts, state.transactions);
+  assert.equal(progress[0].paidAmount, 600000);
+  assert.equal(progress[0].paidInstallments, 4);
+
+  const evo = Core.computeMonthlyEvolution(state.transactions, '2026-12', 6);
+  assert.equal(evo.length, 6);
+  assert.equal(evo[0].monthKey, '2026-07');
+  assert.equal(evo[5].monthKey, '2026-12');
+  assert.equal(evo[4].expense, 300000);
+  assert.equal(evo[5].expense, 100000);
+
+  const cmp = Core.computeMonthComparison(state.transactions, '2026-12');
+  assert.ok(cmp.diffPercent < 0);
+  assert.ok(cmp.message.includes('menos'));
+
+  const csv = Core.exportToCSV(state.transactions, state.categories);
+  assert.ok(csv.includes('Fecha,Tipo,Categoría,Descripción,Monto (COP),Estado,Medio de pago'));
+
+  const parsed = Core.parseBackup(Core.serializeBackup(state));
+  assert.equal(parsed.goalsDebts.length, 1);
+  assert.equal(parsed.transactions[0].paymentMethod, 'banco');
+
+  state = Core.deleteGoalOrDebt(state, debt.goal.id);
+  assert.equal(state.goalsDebts.length, 0);
+  assert.equal(state.transactions.every((t) => !t.goalId), true);
+});

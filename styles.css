@@ -1714,5 +1714,412 @@ body,
   background: rgba(251, 191, 36, 0.08);
 }
 
+/* Stages 1 & 2: Due alerts, Wallets, Budgets, Goals/Debts, 6-Month Evolution */
+.hero-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.due-alert-pill {
+  border: 1px solid rgba(220, 38, 38, 0.25);
+  background: var(--expense-soft);
+  color: var(--expense);
+  font-size: 0.77rem;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 999px;
+}
+
+.due-alert-pill:hover {
+  filter: brightness(0.95);
+}
+
+.due-badge {
+  display: inline-block;
+  margin-left: 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  vertical-align: middle;
+}
+
+.due-badge.is-overdue {
+  background: var(--expense-soft);
+  color: var(--expense);
+}
+
+.due-badge.is-today,
+.due-badge.is-soon {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.wallet-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wallet-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  border-radius: 999px;
+  padding: 6px 11px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  transition: all 0.15s ease;
+}
+
+.wallet-pill-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-subtle);
+}
+
+.wallet-pill-btn.is-selected {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.wallet-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.wallet-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 10px;
+}
+
+.wallet-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  border: 1.5px solid var(--border);
+  background: var(--bg);
+  border-radius: var(--radius-md);
+  padding: 11px 12px;
+  text-align: left;
+  transition: all 0.15s ease;
+}
+
+.wallet-card:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-subtle);
+}
+
+.wallet-card.is-active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.wallet-card-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.79rem;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+.wallet-card-amount {
+  font-size: 1.05rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.wallet-card-amount.is-credit {
+  color: var(--expense);
+}
+
+.wallet-card-sub {
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.breakdown-head-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.budget-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.74rem;
+  font-weight: 650;
+  margin-top: 5px;
+  color: var(--muted);
+}
+
+.budget-meta.is-ok {
+  color: var(--income);
+}
+
+.budget-meta.is-warn {
+  color: var(--warning);
+}
+
+.budget-meta.is-over {
+  color: var(--expense);
+}
+
+.breakdown-bar-fill.budget-ok {
+  background-color: var(--income) !important;
+}
+
+.breakdown-bar-fill.budget-warn {
+  background-color: var(--warning) !important;
+}
+
+.breakdown-bar-fill.budget-over {
+  background-color: var(--expense) !important;
+}
+
+.budgets-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 52vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.budget-row {
+  display: grid;
+  grid-template-columns: 1fr 155px;
+  align-items: center;
+  gap: 10px;
+}
+
+.budget-cat-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  min-width: 0;
+}
+
+.budget-cat-label span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.goals-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.goal-card {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+}
+
+.goal-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.goal-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.goal-kind-pill {
+  font-size: 0.71rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.goal-kind-pill.is-debt {
+  background: var(--expense-soft);
+  color: var(--expense);
+}
+
+.goal-kind-pill.is-goal {
+  background: var(--income-soft);
+  color: var(--income);
+}
+
+.goal-title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.goal-figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin-bottom: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-progress-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+
+.goal-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width 0.25s ease;
+}
+
+.goal-progress-fill.is-complete {
+  background: var(--income);
+}
+
+.evolution-chart {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+  padding-top: 8px;
+}
+
+.evo-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 10px;
+  padding: 6px 4px;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.evo-col:hover {
+  background: var(--surface-subtle);
+}
+
+.evo-col.is-active {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+
+.evo-bars {
+  height: 104px;
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 4px;
+}
+
+.evo-bar {
+  width: 12px;
+  min-height: 3px;
+  border-radius: 4px 4px 2px 2px;
+  transition: height 0.25s ease;
+}
+
+.evo-bar.is-income {
+  background: var(--income);
+}
+
+.evo-bar.is-expense {
+  background: var(--expense);
+}
+
+.evo-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: capitalize;
+  color: var(--muted);
+}
+
+.evo-col.is-active .evo-label {
+  color: var(--primary);
+}
+
+.evolution-legend {
+  display: flex;
+  justify-content: flex-end;
+  gap: 14px;
+  margin-top: 10px;
+  font-size: 0.77rem;
+  color: var(--muted);
+}
+
+.legend-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 4px;
+}
+
+.legend-dot.is-income {
+  background: var(--income);
+}
+
+.legend-dot.is-expense {
+  background: var(--expense);
+}
+
+.status-filter-row-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.status-filter-row-wrap .status-filter-row {
+  margin-bottom: 0;
+}
+
+.wallet-filter-select {
+  width: auto;
+  min-width: 175px;
+}
+
+.tx-wallet-tag {
+  display: inline-block;
+  margin-left: 6px;
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+
 
 

@@ -1,5 +1,6 @@
 export type TxType = 'income' | 'expense';
 export type TxStatus = 'executed' | 'pending';
+export type GoalKind = 'debt' | 'goal';
 
 export interface CategoryRecord {
   id: string;
@@ -18,7 +19,9 @@ export interface TransactionRecord {
   note: string;
   date: string;
   status: TxStatus;
+  paymentMethod: string;
   templateId?: string | null;
+  goalId?: string | null;
   createdAt: string;
   updatedAt?: string;
 }
@@ -30,8 +33,31 @@ export interface RecurringTemplateRecord {
   categoryId: string;
   note: string;
   dayOfMonth: number;
+  paymentMethod: string;
+  goalId?: string | null;
   createdAt: string;
 }
+
+export interface GoalDebtRecord {
+  id: string;
+  kind: GoalKind;
+  title: string;
+  targetAmount: number;
+  initialPaid: number;
+  totalInstallments: number | null;
+  completedInstallments: number;
+  createdAt: string;
+}
+
+export const PAYMENT_METHODS = [
+  { id: 'efectivo', name: 'Efectivo', color: '#10B981', isCredit: false },
+  { id: 'nequi', name: 'Nequi', color: '#EC4899', isCredit: false },
+  { id: 'daviplata', name: 'Daviplata', color: '#EF4444', isCredit: false },
+  { id: 'banco', name: 'Cuenta bancaria', color: '#3B82F6', isCredit: false },
+  { id: 'credito', name: 'Tarjeta de crédito', color: '#8B5CF6', isCredit: true },
+] as const;
+
+export const PAYMENT_METHOD_IDS = new Set<string>(PAYMENT_METHODS.map((p) => p.id));
 
 export const DEFAULT_CATEGORIES: CategoryRecord[] = [
   { id: 'alimentacion', name: 'Alimentación', type: 'expense', color: '#F97316', icon: 'food', isDefault: true },
@@ -53,6 +79,10 @@ export const DEFAULT_CATEGORY_IDS = new Set(DEFAULT_CATEGORIES.map((c) => c.id))
 
 export function normalizeStatus(raw: unknown): TxStatus {
   return raw === 'pending' ? 'pending' : 'executed';
+}
+
+export function normalizePaymentMethod(raw: unknown): string {
+  return typeof raw === 'string' && PAYMENT_METHOD_IDS.has(raw) ? raw : 'efectivo';
 }
 
 export function clampDayInMonth(monthKey: string, dayOfMonth: number): string {

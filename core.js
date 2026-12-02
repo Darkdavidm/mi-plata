@@ -49,6 +49,20 @@
     { id: 'otros_ingresos', name: 'Otros ingresos', type: 'income', color: '#64748B', icon: 'tag', isDefault: true },
   ];
 
+  const PAYMENT_METHODS = [
+    { id: 'efectivo', name: 'Efectivo', color: '#10B981', isCredit: false },
+    { id: 'nequi', name: 'Nequi', color: '#EC4899', isCredit: false },
+    { id: 'daviplata', name: 'Daviplata', color: '#EF4444', isCredit: false },
+    { id: 'banco', name: 'Cuenta bancaria', color: '#3B82F6', isCredit: false },
+    { id: 'credito', name: 'Tarjeta de crédito', color: '#8B5CF6', isCredit: true },
+  ];
+
+  const PAYMENT_METHOD_IDS = new Set(PAYMENT_METHODS.map((p) => p.id));
+
+  function normalizePaymentMethod(raw) {
+    return typeof raw === 'string' && PAYMENT_METHOD_IDS.has(raw) ? raw : 'efectivo';
+  }
+
   /**
    * Formats an integer COP amount deterministically using '.' as thousands separator.
    * Examples: 50000 -> "$ 50.000", -50000 -> "-$ 50.000", showSign +50000 -> "+$ 50.000".
@@ -179,6 +193,39 @@
     return `${day} de ${monthShort} de ${year}`;
   }
 
+  /**
+   * Returns local due-date urgency info for a YYYY-MM-DD transaction date.
+   */
+  function getDueInfo(dateISO, todayISO = getTodayISO()) {
+    if (!isValidDateISO(dateISO) || !isValidDateISO(todayISO)) {
+      return { level: 'upcoming', label: '', diffDays: 0 };
+    }
+    const targetParts = parseDateParts(dateISO);
+    const todayParts = parseDateParts(todayISO);
+    const targetUtc = Date.UTC(targetParts.year, targetParts.month - 1, targetParts.day);
+    const todayUtc = Date.UTC(todayParts.year, todayParts.month - 1, todayParts.day);
+    const diffDays = Math.round((targetUtc - todayUtc) / 86400000);
+
+    if (diffDays < 0) {
+      const overdueDays = Math.abs(diffDays);
+      return {
+        level: 'overdue',
+        label: overdueDays === 1 ? 'Venció ayer' : `Venció hace ${overdueDays} días`,
+        diffDays,
+      };
+    }
+    if (diffDays === 0) {
+      return { level: 'today', label: 'Vence hoy', diffDays: 0 };
+    }
+    if (diffDays === 1) {
+      return { level: 'soon', label: 'Vence mañana', diffDays: 1 };
+    }
+    if (diffDays <= 5) {
+      return { level: 'soon', label: `Vence en ${diffDays} días`, diffDays };
+    }
+    return { level: 'upcoming', label: `Vence en ${diffDays} días`, diffDays };
+  }
+
   function cloneCategories(categories = DEFAULT_CATEGORIES) {
     return categories.map((cat) => ({ ...cat }));
   }
@@ -193,6 +240,8 @@
       categories: cloneCategories(DEFAULT_CATEGORIES),
       transactions: [],
       recurringTemplates: [],
+      budgets: {},
+      goalsDebts: [],
     };
   }
 
@@ -227,12 +276,18 @@
 
     const note = typeof input.note === 'string' ? input.note.trim().slice(0, 140) : '';
     const status = normalizeStatus(input.status);
+    const paymentMethod = normalizePaymentMethod(input.paymentMethod);
     const templateId =
       typeof input.templateId === 'string' && input.templateId.trim() ? input.templateId.trim() : null;
+    const goalId =
+      typeof input.goalId === 'string' && input.goalId.trim() ? input.goalId.trim() : null;
 
-    const clean = { type, amount, categoryId: category.id, date, note, status };
+    const clean = { type, amount, categoryId: category.id, date, note, status, paymentMethod };
     if (templateId) {
       clean.templateId = templateId;
+    }
+    if (goalId) {
+      clean.goalId = goalId;
     }
     return clean;
   }
@@ -264,7 +319,10 @@
       date: patch.date !== undefined ? patch.date : existing.date,
       note: patch.note !== undefined ? patch.note : existing.note,
       status: patch.status !== undefined ? patch.status : existing.status,
+      paymentMethod:
+        patch.paymentMethod !== undefined ? patch.paymentMethod : existing.paymentMethod,
       templateId: patch.templateId !== undefined ? patch.templateId : existing.templateId,
+      goalId: patch.goalId !== undefined ? patch.goalId : existing.goalId,
     };
     const clean = validateTransactionInput(state, merged);
     const updated = {
@@ -272,6 +330,9 @@
       ...clean,
       updatedAt: new Date().toISOString(),
     };
+    if (!clean.goalId) {
+      delete updated.goalId;
+    }
     const nextTransactions = state.transactions.slice();
     nextTransactions[idx] = updated;
     return {
@@ -303,6 +364,7 @@
     const nextItem = {
       ...transaction,
       status: normalizeStatus(transaction.status),
+      paymentMethod: normalizePaymentMethod(transaction.paymentMethod),
     };
     return {
       ...state,
@@ -336,6 +398,10 @@
       throw new Error('El día del mes debe estar entre 1 y 31.');
     }
 
+    const paymentMethod = normalizePaymentMethod(input.paymentMethod);
+    const goalId =
+      typeof input.goalId === 'string' && input.goalId.trim() ? input.goalId.trim() : null;
+
     const template = {
       id: generateId('rec'),
       type,
@@ -343,8 +409,12 @@
       categoryId: category.id,
       note,
       dayOfMonth,
+      paymentMethod,
       createdAt: new Date().toISOString(),
     };
+    if (goalId) {
+      template.goalId = goalId;
+    }
 
     const existingList = Array.isArray(state.recurringTemplates) ? state.recurringTemplates : [];
     return {
@@ -395,9 +465,13 @@
         note: tpl.note,
         date: clampDayInMonth(year, month, tpl.dayOfMonth),
         status: 'pending',
+        paymentMethod: normalizePaymentMethod(tpl.paymentMethod),
         templateId: tpl.id,
         createdAt: new Date(baseMs + i).toISOString(),
       };
+      if (tpl.goalId) {
+        tx.goalId = tpl.goalId;
+      }
       created.push(tx);
     }
 
@@ -474,9 +548,163 @@
     return a.id > b.id ? -1 : a.id < b.id ? 1 : 0;
   }
 
+  function setCategoryBudget(state, categoryId, monthlyLimit) {
+    const category = state.categories.find((c) => c.id === categoryId && c.type === 'expense');
+    if (!category) {
+      throw new Error('Selecciona una categoría de gastos válida.');
+    }
+    const nextBudgets = { ...(state.budgets || {}) };
+    const limit =
+      monthlyLimit == null || monthlyLimit === ''
+        ? 0
+        : typeof monthlyLimit === 'number'
+          ? Math.round(monthlyLimit)
+          : parseCOPInput(monthlyLimit);
+
+    if (limit <= 0) {
+      delete nextBudgets[categoryId];
+    } else {
+      nextBudgets[categoryId] = limit;
+    }
+    return {
+      ...state,
+      budgets: nextBudgets,
+    };
+  }
+
+  function addGoalOrDebt(state, input) {
+    if (!input || typeof input !== 'object') {
+      throw new Error('Datos inválidos.');
+    }
+    const kind = input.kind === 'goal' ? 'goal' : input.kind === 'debt' ? 'debt' : null;
+    if (!kind) {
+      throw new Error('El tipo debe ser deuda o meta.');
+    }
+    const title =
+      typeof input.title === 'string' ? input.title.trim().replace(/\s+/g, ' ').slice(0, 60) : '';
+    if (!title) {
+      throw new Error('Escribe un nombre para tu deuda o meta.');
+    }
+    const targetAmount =
+      typeof input.targetAmount === 'number'
+        ? Math.round(input.targetAmount)
+        : parseCOPInput(input.targetAmount);
+    if (!Number.isInteger(targetAmount) || targetAmount <= 0) {
+      throw new Error('Ingresa un monto objetivo mayor a $ 0.');
+    }
+    const initialPaidRaw =
+      typeof input.initialPaid === 'number'
+        ? Math.round(input.initialPaid)
+        : parseCOPInput(input.initialPaid);
+    const initialPaid = Number.isInteger(initialPaidRaw) && initialPaidRaw > 0 ? initialPaidRaw : 0;
+
+    let totalInstallments = null;
+    let completedInstallments = 0;
+    if (input.totalInstallments !== undefined && input.totalInstallments !== null && input.totalInstallments !== '') {
+      const parsedTotal = Number(input.totalInstallments);
+      if (!Number.isInteger(parsedTotal) || parsedTotal <= 0) {
+        throw new Error('El número de cuotas debe ser mayor a 0.');
+      }
+      totalInstallments = parsedTotal;
+      const parsedComp = Number(input.completedInstallments || 0);
+      if (!Number.isInteger(parsedComp) || parsedComp < 0 || parsedComp > totalInstallments) {
+        throw new Error('Las cuotas ya pagadas no pueden superar el total.');
+      }
+      completedInstallments = parsedComp;
+    }
+
+    const goal = {
+      id: generateId(kind === 'debt' ? 'debt' : 'goal'),
+      kind,
+      title,
+      targetAmount,
+      initialPaid,
+      totalInstallments,
+      completedInstallments,
+      createdAt: new Date().toISOString(),
+    };
+
+    const existing = Array.isArray(state.goalsDebts) ? state.goalsDebts : [];
+    return {
+      state: {
+        ...state,
+        goalsDebts: [...existing, goal],
+      },
+      goal,
+    };
+  }
+
+  function deleteGoalOrDebt(state, goalId) {
+    const existing = Array.isArray(state.goalsDebts) ? state.goalsDebts : [];
+    const nextTransactions = state.transactions.map((tx) => {
+      if (tx.goalId !== goalId) return tx;
+      const copy = { ...tx };
+      delete copy.goalId;
+      return copy;
+    });
+    const nextRecurring = (state.recurringTemplates || []).map((tpl) => {
+      if (tpl.goalId !== goalId) return tpl;
+      const copy = { ...tpl };
+      delete copy.goalId;
+      return copy;
+    });
+    return {
+      ...state,
+      goalsDebts: existing.filter((g) => g.id !== goalId),
+      transactions: nextTransactions,
+      recurringTemplates: nextRecurring,
+    };
+  }
+
+  function computeGoalsProgress(goalsDebts = [], transactions = []) {
+    const list = Array.isArray(goalsDebts) ? goalsDebts : [];
+    const byGoal = new Map();
+
+    for (const tx of transactions) {
+      if (!tx.goalId || normalizeStatus(tx.status) !== 'executed') continue;
+      const entry = byGoal.get(tx.goalId) || { amount: 0, count: 0 };
+      entry.amount += tx.amount;
+      entry.count += 1;
+      byGoal.set(tx.goalId, entry);
+    }
+
+    return list.map((item) => {
+      const linked = byGoal.get(item.id) || { amount: 0, count: 0 };
+      const paidAmount = (Number(item.initialPaid) || 0) + linked.amount;
+      const remainingAmount = Math.max(0, item.targetAmount - paidAmount);
+      const percentage =
+        item.targetAmount > 0
+          ? Math.min(100, Math.round((paidAmount / item.targetAmount) * 100))
+          : 0;
+      const paidInstallments =
+        item.totalInstallments != null
+          ? Math.min(item.totalInstallments, (Number(item.completedInstallments) || 0) + linked.count)
+          : null;
+      const isCompleted = paidAmount >= item.targetAmount;
+
+      return {
+        ...item,
+        paidAmount,
+        remainingAmount,
+        percentage,
+        paidInstallments,
+        linkedCount: linked.count,
+        isCompleted,
+      };
+    });
+  }
+
   function filterTransactions(
     transactions,
-    { monthKey = 'all', type = 'all', categoryId = 'all', status = 'all', search = '', categories = [] } = {}
+    {
+      monthKey = 'all',
+      type = 'all',
+      categoryId = 'all',
+      status = 'all',
+      paymentMethod = 'all',
+      search = '',
+      categories = [],
+    } = {}
   ) {
     const query = typeof search === 'string' ? search.trim().toLowerCase() : '';
     const categoryMap = new Map(categories.map((c) => [c.id, c.name.toLowerCase()]));
@@ -493,6 +721,13 @@
           return false;
         }
         if (status && status !== 'all' && normalizeStatus(tx.status) !== status) {
+          return false;
+        }
+        if (
+          paymentMethod &&
+          paymentMethod !== 'all' &&
+          normalizePaymentMethod(tx.paymentMethod) !== paymentMethod
+        ) {
           return false;
         }
         if (query) {
@@ -571,7 +806,7 @@
     };
   }
 
-  function computeCategoryBreakdown(transactions, categories, type = 'expense') {
+  function computeCategoryBreakdown(transactions, categories, type = 'expense', budgets = {}) {
     const catMap = new Map(categories.map((c) => [c.id, c]));
     const totals = new Map();
     let grandTotal = 0;
@@ -595,7 +830,7 @@
         icon: 'tag',
       };
       const percentage = grandTotal > 0 ? Math.round((entry.amount / grandTotal) * 100) : 0;
-      result.push({
+      const item = {
         categoryId,
         name: cat.name,
         color: cat.color,
@@ -603,11 +838,151 @@
         amount: entry.amount,
         count: entry.count,
         percentage,
-      });
+      };
+      const budgetLimit = type === 'expense' && budgets ? Number(budgets[categoryId] || 0) : 0;
+      if (budgetLimit > 0) {
+        const budgetRatio = Math.round((entry.amount / budgetLimit) * 100);
+        item.budgetLimit = budgetLimit;
+        item.budgetRatio = budgetRatio;
+        item.budgetStatus = budgetRatio >= 100 ? 'over' : budgetRatio >= 80 ? 'warn' : 'ok';
+      }
+      result.push(item);
     }
 
     result.sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name, 'es'));
     return result;
+  }
+
+  function computeWalletSummary(transactions) {
+    const map = new Map();
+    for (const pm of PAYMENT_METHODS) {
+      map.set(pm.id, {
+        id: pm.id,
+        name: pm.name,
+        color: pm.color,
+        isCredit: pm.isCredit,
+        income: 0,
+        expense: 0,
+        balance: 0,
+        count: 0,
+      });
+    }
+
+    for (const tx of transactions) {
+      if (normalizeStatus(tx.status) === 'pending') continue;
+      const pmId = normalizePaymentMethod(tx.paymentMethod);
+      const entry = map.get(pmId);
+      if (!entry) continue;
+      entry.count += 1;
+      if (tx.type === 'income') {
+        entry.income += tx.amount;
+      } else if (tx.type === 'expense') {
+        entry.expense += tx.amount;
+      }
+      entry.balance = entry.income - entry.expense;
+    }
+
+    return Array.from(map.values());
+  }
+
+  function computeMonthlyEvolution(transactions, endMonthKey, monthsCount = 6) {
+    const safeEnd =
+      typeof endMonthKey === 'string' && /^\d{4}-\d{2}$/.test(endMonthKey)
+        ? endMonthKey
+        : getMonthKey(getTodayISO());
+    const count = Math.max(1, Math.min(12, Number(monthsCount) || 6));
+
+    const buckets = [];
+    const byMonth = new Map();
+    for (let offset = -(count - 1); offset <= 0; offset += 1) {
+      const mk = shiftMonth(safeEnd, offset);
+      const [, m] = mk.split('-').map(Number);
+      const item = {
+        monthKey: mk,
+        shortLabel: SPANISH_MONTHS_SHORT[m - 1] || mk,
+        income: 0,
+        expense: 0,
+        balance: 0,
+      };
+      buckets.push(item);
+      byMonth.set(mk, item);
+    }
+
+    for (const tx of transactions) {
+      if (normalizeStatus(tx.status) === 'pending') continue;
+      const mk = getMonthKey(tx.date);
+      const bucket = byMonth.get(mk);
+      if (!bucket) continue;
+      if (tx.type === 'income') {
+        bucket.income += tx.amount;
+      } else if (tx.type === 'expense') {
+        bucket.expense += tx.amount;
+      }
+      bucket.balance = bucket.income - bucket.expense;
+    }
+
+    return buckets;
+  }
+
+  function computeMonthComparison(transactions, monthKey) {
+    if (typeof monthKey !== 'string' || !/^\d{4}-\d{2}$/.test(monthKey)) {
+      return {
+        currentExpense: 0,
+        prevExpense: 0,
+        diffAmount: 0,
+        diffPercent: null,
+        message: 'Vista acumulada de todos los meses.',
+      };
+    }
+
+    const prevKey = shiftMonth(monthKey, -1);
+    let currentExpense = 0;
+    let prevExpense = 0;
+
+    for (const tx of transactions) {
+      if (tx.type !== 'expense' || normalizeStatus(tx.status) === 'pending') continue;
+      const mk = getMonthKey(tx.date);
+      if (mk === monthKey) currentExpense += tx.amount;
+      else if (mk === prevKey) prevExpense += tx.amount;
+    }
+
+    const diffAmount = currentExpense - prevExpense;
+    if (prevExpense === 0 && currentExpense === 0) {
+      return {
+        currentExpense: 0,
+        prevExpense: 0,
+        diffAmount: 0,
+        diffPercent: null,
+        message: 'Sin gastos ejecutados aún para comparar con el mes anterior.',
+      };
+    }
+    if (prevExpense === 0) {
+      return {
+        currentExpense,
+        prevExpense: 0,
+        diffAmount,
+        diffPercent: null,
+        message: `Llevas ${formatCOP(currentExpense)} ejecutados este mes.`,
+      };
+    }
+
+    const diffPercent = Math.round((diffAmount / prevExpense) * 100);
+    let message;
+    if (diffPercent === 0) {
+      message = `Llevas exactamente lo mismo que el mes pasado (${formatCOP(currentExpense)}).`;
+    } else if (diffPercent < 0) {
+      message = `Llevas ${Math.abs(diffPercent)}% menos en gastos que el mes pasado (${formatCOP(Math.abs(diffAmount))} menos).`;
+    } else {
+      message = `Llevas ${diffPercent}% más en gastos que el mes pasado (+${formatCOP(diffAmount)}).`;
+    }
+
+    return {
+      currentExpense,
+      prevExpense,
+      diffAmount,
+      diffPercent,
+      message,
+    };
   }
 
   function groupTransactionsByDate(transactions) {
@@ -636,13 +1011,25 @@
 
   function exportToCSV(transactions, categories) {
     const catMap = new Map(categories.map((c) => [c.id, c.name]));
-    const header = ['Fecha', 'Tipo', 'Categoría', 'Descripción', 'Monto (COP)', 'Estado'].map(csvEscape).join(',');
+    const pmMap = new Map(PAYMENT_METHODS.map((p) => [p.id, p.name]));
+    const header = [
+      'Fecha',
+      'Tipo',
+      'Categoría',
+      'Descripción',
+      'Monto (COP)',
+      'Estado',
+      'Medio de pago',
+    ]
+      .map(csvEscape)
+      .join(',');
     const sorted = transactions.slice().sort(compareTransactionsDesc);
     const rows = sorted.map((tx) => {
       const tipo = tx.type === 'income' ? 'Ingreso' : 'Gasto';
       const catName = catMap.get(tx.categoryId) || 'Sin categoría';
       const estado = normalizeStatus(tx.status) === 'pending' ? 'Pendiente' : 'Ejecutado';
-      return [tx.date, tipo, catName, tx.note || '', tx.amount, estado].map(csvEscape).join(',');
+      const medio = pmMap.get(normalizePaymentMethod(tx.paymentMethod)) || 'Efectivo';
+      return [tx.date, tipo, catName, tx.note || '', tx.amount, estado, medio].map(csvEscape).join(',');
     });
     return '\uFEFF' + [header, ...rows].join('\r\n');
   }
@@ -655,6 +1042,8 @@
         categories: state.categories,
         transactions: state.transactions,
         recurringTemplates: Array.isArray(state.recurringTemplates) ? state.recurringTemplates : [],
+        budgets: state.budgets && typeof state.budgets === 'object' ? state.budgets : {},
+        goalsDebts: Array.isArray(state.goalsDebts) ? state.goalsDebts : [],
       },
       null,
       2
@@ -726,10 +1115,14 @@
         date: tx.date,
         note: typeof tx.note === 'string' ? tx.note.trim().slice(0, 140) : '',
         status: normalizeStatus(tx.status),
+        paymentMethod: normalizePaymentMethod(tx.paymentMethod),
         createdAt: typeof tx.createdAt === 'string' ? tx.createdAt : new Date().toISOString(),
       };
       if (typeof tx.templateId === 'string' && tx.templateId.trim()) {
         cleanTx.templateId = tx.templateId.trim();
+      }
+      if (typeof tx.goalId === 'string' && tx.goalId.trim()) {
+        cleanTx.goalId = tx.goalId.trim();
       }
       cleanTransactions.push(cleanTx);
     }
@@ -749,14 +1142,61 @@
         const cat = catMap.get(tpl.categoryId);
         const validCategoryId = cat && cat.type === tpl.type ? cat.id : fallbackCatId;
 
-        cleanRecurring.push({
+        const cleanTpl = {
           id: typeof tpl.id === 'string' && tpl.id ? tpl.id : generateId('rec'),
           type: tpl.type,
           amount,
           categoryId: validCategoryId,
           note,
           dayOfMonth,
+          paymentMethod: normalizePaymentMethod(tpl.paymentMethod),
           createdAt: typeof tpl.createdAt === 'string' ? tpl.createdAt : new Date().toISOString(),
+        };
+        if (typeof tpl.goalId === 'string' && tpl.goalId.trim()) {
+          cleanTpl.goalId = tpl.goalId.trim();
+        }
+        cleanRecurring.push(cleanTpl);
+      }
+    }
+
+    const cleanBudgets = {};
+    if (parsed.budgets && typeof parsed.budgets === 'object' && !Array.isArray(parsed.budgets)) {
+      for (const [catId, rawVal] of Object.entries(parsed.budgets)) {
+        const limit = Number(rawVal);
+        const cat = catMap.get(catId);
+        if (cat && cat.type === 'expense' && Number.isInteger(limit) && limit > 0) {
+          cleanBudgets[catId] = limit;
+        }
+      }
+    }
+
+    const cleanGoals = [];
+    if (Array.isArray(parsed.goalsDebts)) {
+      for (const g of parsed.goalsDebts) {
+        if (!g || typeof g !== 'object') continue;
+        if (g.kind !== 'debt' && g.kind !== 'goal') continue;
+        const title = typeof g.title === 'string' ? g.title.trim().slice(0, 60) : '';
+        const targetAmount = Number(g.targetAmount);
+        if (!title || !Number.isInteger(targetAmount) || targetAmount <= 0) continue;
+        const initialPaid = Number(g.initialPaid || 0);
+        const totalInstallments =
+          g.totalInstallments != null && Number.isInteger(Number(g.totalInstallments)) && Number(g.totalInstallments) > 0
+            ? Number(g.totalInstallments)
+            : null;
+        const completedInstallments =
+          totalInstallments != null && Number.isInteger(Number(g.completedInstallments || 0))
+            ? Math.max(0, Math.min(totalInstallments, Number(g.completedInstallments || 0)))
+            : 0;
+
+        cleanGoals.push({
+          id: typeof g.id === 'string' && g.id ? g.id : generateId(g.kind),
+          kind: g.kind,
+          title,
+          targetAmount,
+          initialPaid: Number.isInteger(initialPaid) && initialPaid >= 0 ? initialPaid : 0,
+          totalInstallments,
+          completedInstallments,
+          createdAt: typeof g.createdAt === 'string' ? g.createdAt : new Date().toISOString(),
         });
       }
     }
@@ -766,6 +1206,8 @@
       categories,
       transactions: cleanTransactions.sort(compareTransactionsDesc),
       recurringTemplates: cleanRecurring,
+      budgets: cleanBudgets,
+      goalsDebts: cleanGoals,
     };
   }
 
@@ -785,14 +1227,14 @@
     };
 
     const samples = [
-      { type: 'income', amount: 1450000, categoryId: 'salario', date: dayFor(6, 1), note: 'Quincena', status: 'executed' },
-      { type: 'expense', amount: 480000, categoryId: 'vivienda', date: dayFor(5, 1), note: 'Arriendo y servicios', status: 'pending' },
-      { type: 'expense', amount: 165000, categoryId: 'alimentacion', date: dayFor(4, 2), note: 'Mercado semanal en D1', status: 'executed' },
-      { type: 'expense', amount: 32000, categoryId: 'transporte', date: dayFor(3, 2), note: 'Recarga tarjeta TransMilenio', status: 'pending' },
-      { type: 'income', amount: 220000, categoryId: 'independiente', date: dayFor(2, 3), note: 'Trabajo freelance fin de semana', status: 'executed' },
-      { type: 'expense', amount: 54000, categoryId: 'ocio', date: dayFor(1, 3), note: 'Cine y helado', status: 'executed' },
-      { type: 'expense', amount: 18500, categoryId: 'alimentacion', date: safeToday, note: 'Almuerzo corrientazo', status: 'executed' },
-      { type: 'expense', amount: 9500, categoryId: 'ocio', date: safeToday, note: 'Café de la tarde', status: 'executed' },
+      { type: 'income', amount: 1450000, categoryId: 'salario', date: dayFor(6, 1), note: 'Quincena', status: 'executed', paymentMethod: 'banco' },
+      { type: 'expense', amount: 480000, categoryId: 'vivienda', date: dayFor(5, 1), note: 'Arriendo y servicios', status: 'pending', paymentMethod: 'banco' },
+      { type: 'expense', amount: 165000, categoryId: 'alimentacion', date: dayFor(4, 2), note: 'Mercado semanal en D1', status: 'executed', paymentMethod: 'nequi' },
+      { type: 'expense', amount: 32000, categoryId: 'transporte', date: dayFor(3, 2), note: 'Recarga tarjeta TransMilenio', status: 'pending', paymentMethod: 'efectivo' },
+      { type: 'income', amount: 220000, categoryId: 'independiente', date: dayFor(2, 3), note: 'Trabajo freelance fin de semana', status: 'executed', paymentMethod: 'nequi' },
+      { type: 'expense', amount: 54000, categoryId: 'ocio', date: dayFor(1, 3), note: 'Cine y helado', status: 'executed', paymentMethod: 'credito' },
+      { type: 'expense', amount: 18500, categoryId: 'alimentacion', date: safeToday, note: 'Almuerzo corrientazo', status: 'executed', paymentMethod: 'efectivo' },
+      { type: 'expense', amount: 9500, categoryId: 'ocio', date: safeToday, note: 'Café de la tarde', status: 'executed', paymentMethod: 'daviplata' },
     ];
 
     const baseTime = Date.now();
@@ -806,7 +1248,9 @@
   const api = {
     STORAGE_KEY,
     DEFAULT_CATEGORIES,
+    PAYMENT_METHODS,
     normalizeStatus,
+    normalizePaymentMethod,
     formatCOP,
     formatAmountInput,
     parseCOPInput,
@@ -817,6 +1261,7 @@
     shiftMonth,
     formatMonthLabel,
     formatDayHeader,
+    getDueInfo,
     createInitialState,
     addTransaction,
     updateTransaction,
@@ -827,9 +1272,16 @@
     addRecurringTemplate,
     deleteRecurringTemplate,
     generateRecurringForMonth,
+    setCategoryBudget,
+    addGoalOrDebt,
+    deleteGoalOrDebt,
+    computeGoalsProgress,
     filterTransactions,
     computeSummary,
     computeCategoryBreakdown,
+    computeWalletSummary,
+    computeMonthlyEvolution,
+    computeMonthComparison,
     groupTransactionsByDate,
     exportToCSV,
     serializeBackup,

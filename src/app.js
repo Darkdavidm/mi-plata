@@ -108,16 +108,20 @@ import {
     selectedMonth: currentMonthKey,
     entryType: 'expense',
     entryCategoryId: 'alimentacion',
+    entryWallet: 'efectivo',
+    entryGoalId: '',
     breakdownType: 'expense',
     filterType: 'all',
     filterCategoryId: 'all',
     filterStatus: 'all',
+    filterWallet: 'all',
     filterSearch: '',
     editType: 'expense',
     editStatus: 'executed',
     newCatType: 'expense',
     newCatColor: COLOR_SWATCHES[0],
     recType: 'expense',
+    goalKind: 'debt',
     toastTimer: null,
     undoAction: null,
     busy: false,
@@ -168,6 +172,7 @@ import {
     btnNextMonth: document.getElementById('btnNextMonth'),
     btnToggleAllMonths: document.getElementById('btnToggleAllMonths'),
     btnToggleTheme: document.getElementById('btnToggleTheme'),
+    btnOpenGoals: document.getElementById('btnOpenGoals'),
     btnOpenRecurring: document.getElementById('btnOpenRecurring'),
     btnOpenCategories: document.getElementById('btnOpenCategories'),
     btnOpenBackup: document.getElementById('btnOpenBackup'),
@@ -177,6 +182,9 @@ import {
     btnClearAmount: document.getElementById('btnClearAmount'),
     txCategoryGrid: document.getElementById('txCategoryGrid'),
     btnQuickNewCat: document.getElementById('btnQuickNewCat'),
+    txWalletGrid: document.getElementById('txWalletGrid'),
+    txGoalGroup: document.getElementById('txGoalGroup'),
+    txGoalSelect: document.getElementById('txGoalSelect'),
     txNote: document.getElementById('txNote'),
     txDate: document.getElementById('txDate'),
     txPending: document.getElementById('txPending'),
@@ -185,6 +193,7 @@ import {
 
     summaryHeading: document.getElementById('summaryHeading'),
     summaryBalance: document.getElementById('summaryBalance'),
+    dueAlertPill: document.getElementById('dueAlertPill'),
     summaryStatusPill: document.getElementById('summaryStatusPill'),
     summaryMessage: document.getElementById('summaryMessage'),
     summaryIncome: document.getElementById('summaryIncome'),
@@ -198,7 +207,14 @@ import {
     summaryPendingExpense: document.getElementById('summaryPendingExpense'),
     summaryPendingIncome: document.getElementById('summaryPendingIncome'),
 
+    walletsGrid: document.getElementById('walletsGrid'),
+    btnOpenBudgets: document.getElementById('btnOpenBudgets'),
     breakdownList: document.getElementById('breakdownList'),
+    goalsList: document.getElementById('goalsList'),
+    btnManageGoals: document.getElementById('btnManageGoals'),
+    evolutionComparison: document.getElementById('evolutionComparison'),
+    evolutionChart: document.getElementById('evolutionChart'),
+
     historyCountLabel: document.getElementById('historyCountLabel'),
     btnQuickGenerateRecurring: document.getElementById('btnQuickGenerateRecurring'),
     activeFilterBadge: document.getElementById('activeFilterBadge'),
@@ -206,8 +222,27 @@ import {
     btnClearCategoryFilter: document.getElementById('btnClearCategoryFilter'),
     filterSearch: document.getElementById('filterSearch'),
     filterCategory: document.getElementById('filterCategory'),
+    filterWallet: document.getElementById('filterWallet'),
     pendingCountBadge: document.getElementById('pendingCountBadge'),
     transactionsList: document.getElementById('transactionsList'),
+
+    budgetsModal: document.getElementById('budgetsModal'),
+    budgetsForm: document.getElementById('budgetsForm'),
+    budgetsList: document.getElementById('budgetsList'),
+    budgetsFormError: document.getElementById('budgetsFormError'),
+    budgetsSaveBtn: document.getElementById('budgetsSaveBtn'),
+
+    goalsModal: document.getElementById('goalsModal'),
+    goalForm: document.getElementById('goalForm'),
+    goalTitle: document.getElementById('goalTitle'),
+    goalTarget: document.getElementById('goalTarget'),
+    goalInitialPaid: document.getElementById('goalInitialPaid'),
+    goalInstallmentsRow: document.getElementById('goalInstallmentsRow'),
+    goalTotalInst: document.getElementById('goalTotalInst'),
+    goalDoneInst: document.getElementById('goalDoneInst'),
+    goalFormError: document.getElementById('goalFormError'),
+    goalSubmitBtn: document.getElementById('goalSubmitBtn'),
+    goalsModalList: document.getElementById('goalsModalList'),
 
     recurringModal: document.getElementById('recurringModal'),
     recurringForm: document.getElementById('recurringForm'),
@@ -215,6 +250,9 @@ import {
     recAmount: document.getElementById('recAmount'),
     recDay: document.getElementById('recDay'),
     recCategory: document.getElementById('recCategory'),
+    recWallet: document.getElementById('recWallet'),
+    recGoalGroup: document.getElementById('recGoalGroup'),
+    recGoal: document.getElementById('recGoal'),
     recFormError: document.getElementById('recFormError'),
     recSubmitBtn: document.getElementById('recSubmitBtn'),
     recurringTotals: document.getElementById('recurringTotals'),
@@ -228,6 +266,9 @@ import {
     editCategory: document.getElementById('editCategory'),
     editNote: document.getElementById('editNote'),
     editDate: document.getElementById('editDate'),
+    editWallet: document.getElementById('editWallet'),
+    editGoalGroup: document.getElementById('editGoalGroup'),
+    editGoal: document.getElementById('editGoal'),
     editFormError: document.getElementById('editFormError'),
 
     categoriesModal: document.getElementById('categoriesModal'),
@@ -481,6 +522,68 @@ import {
       btn.appendChild(label);
       el.txCategoryGrid.appendChild(btn);
     }
+
+    el.txWalletGrid.replaceChildren();
+    for (const pm of Core.PAYMENT_METHODS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'wallet-pill-btn';
+      if (pm.id === ui.entryWallet) btn.classList.add('is-selected');
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', String(pm.id === ui.entryWallet));
+      btn.addEventListener('click', () => {
+        ui.entryWallet = pm.id;
+        renderEntryForm();
+      });
+
+      const dot = document.createElement('span');
+      dot.className = 'wallet-dot';
+      dot.style.backgroundColor = pm.color;
+
+      const text = document.createElement('span');
+      text.textContent = pm.name;
+
+      btn.appendChild(dot);
+      btn.appendChild(text);
+      el.txWalletGrid.appendChild(btn);
+    }
+
+    populateGoalSelect(el.txGoalSelect, el.txGoalGroup, ui.entryGoalId);
+  }
+
+  function populateWalletSelect(selectEl, selectedWallet) {
+    selectEl.replaceChildren();
+    for (const pm of Core.PAYMENT_METHODS) {
+      const opt = document.createElement('option');
+      opt.value = pm.id;
+      opt.textContent = pm.name;
+      selectEl.appendChild(opt);
+    }
+    selectEl.value = Core.normalizePaymentMethod(selectedWallet);
+  }
+
+  function populateGoalSelect(selectEl, groupEl, selectedGoalId = '') {
+    const goals = Array.isArray(ui.state.goalsDebts) ? ui.state.goalsDebts : [];
+    if (goals.length === 0) {
+      groupEl.hidden = true;
+      selectEl.value = '';
+      return;
+    }
+    groupEl.hidden = false;
+    selectEl.replaceChildren();
+    const noneOpt = document.createElement('option');
+    noneOpt.value = '';
+    noneOpt.textContent = 'Ninguna';
+    selectEl.appendChild(noneOpt);
+
+    for (const g of goals) {
+      const opt = document.createElement('option');
+      opt.value = g.id;
+      opt.textContent = `${g.kind === 'debt' ? 'Deuda' : 'Meta'}: ${g.title}`;
+      selectEl.appendChild(opt);
+    }
+
+    selectEl.value = goals.some((g) => g.id === selectedGoalId) ? selectedGoalId : '';
   }
 
   function renderSummary(periodTxs) {
@@ -569,6 +672,78 @@ import {
     el.summaryRatioBar.style.width = `${barWidth}%`;
     el.summaryRatioBar.classList.toggle('is-warn', summary.spentRatio >= 80 && summary.spentRatio < 100);
     el.summaryRatioBar.classList.toggle('is-alert', summary.spentRatio >= 100);
+
+    const localToday = Core.getTodayISO();
+    const urgentPending = periodTxs.filter((tx) => {
+      if (Core.normalizeStatus(tx.status) !== 'pending') return false;
+      const due = Core.getDueInfo(tx.date, localToday);
+      return due.level === 'overdue' || due.level === 'today';
+    });
+
+    if (urgentPending.length > 0) {
+      const overdueCount = urgentPending.filter(
+        (tx) => Core.getDueInfo(tx.date, localToday).level === 'overdue'
+      ).length;
+      el.dueAlertPill.textContent =
+        overdueCount > 0
+          ? `${overdueCount} vencido${overdueCount === 1 ? '' : 's'}`
+          : `${urgentPending.length} vence hoy`;
+      el.dueAlertPill.hidden = false;
+    } else {
+      el.dueAlertPill.hidden = true;
+    }
+  }
+
+  function renderWallets(periodTxs) {
+    const wallets = Core.computeWalletSummary(periodTxs);
+    el.walletsGrid.replaceChildren();
+
+    for (const w of wallets) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'wallet-card';
+      if (ui.filterWallet === w.id) {
+        card.classList.add('is-active');
+      }
+      card.addEventListener('click', () => {
+        ui.filterWallet = ui.filterWallet === w.id ? 'all' : w.id;
+        renderAll();
+      });
+
+      const top = document.createElement('div');
+      top.className = 'wallet-card-top';
+
+      const dot = document.createElement('span');
+      dot.className = 'wallet-dot';
+      dot.style.backgroundColor = w.color;
+
+      const name = document.createElement('span');
+      name.textContent = w.name;
+
+      top.appendChild(dot);
+      top.appendChild(name);
+
+      const amount = document.createElement('span');
+      amount.className = `wallet-card-amount${w.isCredit && w.expense > 0 ? ' is-credit' : ''}`;
+      if (w.isCredit) {
+        amount.textContent = Core.formatCOP(w.expense);
+      } else {
+        amount.textContent = Core.formatCOP(w.balance);
+      }
+
+      const sub = document.createElement('span');
+      sub.className = 'wallet-card-sub';
+      if (w.isCredit) {
+        sub.textContent = w.count === 0 ? 'Sin consumos' : `Consumo acumulado (${w.count})`;
+      } else {
+        sub.textContent = w.count === 0 ? 'Sin movimientos' : `${w.count} ejecutado${w.count === 1 ? '' : 's'}`;
+      }
+
+      card.appendChild(top);
+      card.appendChild(amount);
+      card.appendChild(sub);
+      el.walletsGrid.appendChild(card);
+    }
   }
 
   function renderBreakdown(periodTxs) {
@@ -578,7 +753,12 @@ import {
       btn.setAttribute('aria-pressed', String(active));
     });
 
-    const items = Core.computeCategoryBreakdown(periodTxs, ui.state.categories, ui.breakdownType);
+    const items = Core.computeCategoryBreakdown(
+      periodTxs,
+      ui.state.categories,
+      ui.breakdownType,
+      ui.state.budgets || {}
+    );
     el.breakdownList.replaceChildren();
 
     if (items.length === 0) {
@@ -650,14 +830,174 @@ import {
 
       const fill = document.createElement('div');
       fill.className = 'breakdown-bar-fill';
-      fill.style.width = `${Math.max(3, item.percentage)}%`;
-      fill.style.backgroundColor = item.color;
+      if (item.budgetLimit > 0) {
+        fill.style.width = `${Math.min(100, Math.max(4, item.budgetRatio))}%`;
+        fill.classList.add(`budget-${item.budgetStatus}`);
+      } else {
+        fill.style.width = `${Math.max(3, item.percentage)}%`;
+        fill.style.backgroundColor = item.color;
+      }
 
       track.appendChild(fill);
 
       rowBtn.appendChild(topRow);
       rowBtn.appendChild(track);
+
+      if (item.budgetLimit > 0) {
+        const bMeta = document.createElement('div');
+        bMeta.className = `budget-meta is-${item.budgetStatus}`;
+
+        const leftTxt = document.createElement('span');
+        leftTxt.textContent =
+          item.budgetStatus === 'over'
+            ? `Superaste el tope (${item.budgetRatio}%)`
+            : `${item.budgetRatio}% del tope`;
+
+        const rightTxt = document.createElement('span');
+        rightTxt.textContent = `Tope: ${Core.formatCOP(item.budgetLimit)}`;
+
+        bMeta.appendChild(leftTxt);
+        bMeta.appendChild(rightTxt);
+        rowBtn.appendChild(bMeta);
+      }
+
       el.breakdownList.appendChild(rowBtn);
+    }
+  }
+
+  function renderGoalsCard() {
+    const goals = Core.computeGoalsProgress(ui.state.goalsDebts || [], ui.state.transactions);
+    el.goalsList.replaceChildren();
+
+    if (goals.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'card-subtitle';
+      empty.textContent =
+        'Todavía no has creado deudas por cuotas ni metas de ahorro. Toca "Gestionar" para agregar una.';
+      el.goalsList.appendChild(empty);
+      return;
+    }
+
+    for (const g of goals) {
+      const card = document.createElement('div');
+      card.className = 'goal-card';
+
+      const top = document.createElement('div');
+      top.className = 'goal-card-top';
+
+      const titleWrap = document.createElement('div');
+      titleWrap.className = 'goal-title-wrap';
+
+      const pill = document.createElement('span');
+      pill.className = `goal-kind-pill ${g.kind === 'debt' ? 'is-debt' : 'is-goal'}`;
+      pill.textContent = g.kind === 'debt' ? 'Deuda' : 'Meta';
+
+      const title = document.createElement('p');
+      title.className = 'goal-title';
+      title.textContent = g.title;
+
+      titleWrap.appendChild(pill);
+      titleWrap.appendChild(title);
+
+      const payBtn = document.createElement('button');
+      payBtn.type = 'button';
+      payBtn.className = 'btn-demo btn-compact';
+      payBtn.textContent = g.kind === 'debt' ? '+ Pagar cuota' : '+ Abonar';
+      payBtn.addEventListener('click', () => {
+        ui.entryType = 'expense';
+        ui.entryCategoryId = g.kind === 'debt' ? 'deudas' : 'otros_gastos';
+        ui.entryGoalId = g.id;
+        el.txNote.value = g.kind === 'debt' ? `Cuota ${g.title}` : `Abono ${g.title}`;
+        if (el.txPending) el.txPending.checked = false;
+        renderEntryForm();
+        el.txForm.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.txAmount.focus();
+      });
+
+      top.appendChild(titleWrap);
+      top.appendChild(payBtn);
+
+      const figures = document.createElement('div');
+      figures.className = 'goal-figures';
+
+      const leftFig = document.createElement('span');
+      const instText =
+        g.totalInstallments != null
+          ? ` · Cuota ${g.paidInstallments}/${g.totalInstallments}`
+          : '';
+      leftFig.textContent = `${Core.formatCOP(g.paidAmount)} de ${Core.formatCOP(g.targetAmount)} (${g.percentage}%)${instText}`;
+
+      const rightFig = document.createElement('span');
+      rightFig.textContent = g.isCompleted
+        ? '¡Completado!'
+        : `Faltan ${Core.formatCOP(g.remainingAmount)}`;
+
+      figures.appendChild(leftFig);
+      figures.appendChild(rightFig);
+
+      const track = document.createElement('div');
+      track.className = 'goal-progress-track';
+
+      const fill = document.createElement('div');
+      fill.className = `goal-progress-fill${g.isCompleted ? ' is-complete' : ''}`;
+      fill.style.width = `${Math.max(2, g.percentage)}%`;
+
+      track.appendChild(fill);
+
+      card.appendChild(top);
+      card.appendChild(figures);
+      card.appendChild(track);
+      el.goalsList.appendChild(card);
+    }
+  }
+
+  function renderEvolutionCard() {
+    const endMonth =
+      ui.selectedMonth === 'all' ? Core.getMonthKey(Core.getTodayISO()) : ui.selectedMonth;
+    const series = Core.computeMonthlyEvolution(ui.state.transactions, endMonth, 6);
+    const comparison = Core.computeMonthComparison(ui.state.transactions, ui.selectedMonth);
+
+    el.evolutionComparison.textContent = comparison.message;
+    el.evolutionChart.replaceChildren();
+
+    const maxVal = series.reduce((m, s) => Math.max(m, s.income, s.expense), 0);
+
+    for (const bucket of series) {
+      const col = document.createElement('button');
+      col.type = 'button';
+      col.className = 'evo-col';
+      if (bucket.monthKey === ui.selectedMonth) {
+        col.classList.add('is-active');
+      }
+      col.title = `${Core.formatMonthLabel(bucket.monthKey)}: Recibido ${Core.formatCOP(bucket.income)} · Gastado ${Core.formatCOP(bucket.expense)}`;
+      col.addEventListener('click', () => {
+        ui.selectedMonth = bucket.monthKey;
+        renderAll();
+      });
+
+      const bars = document.createElement('div');
+      bars.className = 'evo-bars';
+
+      const incBar = document.createElement('div');
+      incBar.className = 'evo-bar is-income';
+      const incPct = maxVal > 0 ? Math.round((bucket.income / maxVal) * 100) : 0;
+      incBar.style.height = bucket.income > 0 ? `${Math.max(8, incPct)}%` : '3px';
+
+      const expBar = document.createElement('div');
+      expBar.className = 'evo-bar is-expense';
+      const expPct = maxVal > 0 ? Math.round((bucket.expense / maxVal) * 100) : 0;
+      expBar.style.height = bucket.expense > 0 ? `${Math.max(8, expPct)}%` : '3px';
+
+      bars.appendChild(incBar);
+      bars.appendChild(expBar);
+
+      const label = document.createElement('span');
+      label.className = 'evo-label';
+      label.textContent = bucket.shortLabel;
+
+      col.appendChild(bars);
+      col.appendChild(label);
+      el.evolutionChart.appendChild(col);
     }
   }
 
@@ -714,6 +1054,19 @@ import {
     } else {
       el.activeFilterBadge.hidden = true;
     }
+
+    el.filterWallet.replaceChildren();
+    const allWalletOpt = document.createElement('option');
+    allWalletOpt.value = 'all';
+    allWalletOpt.textContent = 'Todos los bolsillos';
+    el.filterWallet.appendChild(allWalletOpt);
+    for (const pm of Core.PAYMENT_METHODS) {
+      const opt = document.createElement('option');
+      opt.value = pm.id;
+      opt.textContent = pm.name;
+      el.filterWallet.appendChild(opt);
+    }
+    el.filterWallet.value = ui.filterWallet;
   }
 
   async function loadDemoTransactions() {
@@ -747,6 +1100,7 @@ import {
       type: ui.filterType,
       categoryId: ui.filterCategoryId,
       status: ui.filterStatus,
+      paymentMethod: ui.filterWallet,
       search: ui.filterSearch,
       categories: ui.state.categories,
     });
@@ -791,6 +1145,7 @@ import {
     }
 
     const catMap = new Map(ui.state.categories.map((c) => [c.id, c]));
+    const pmMap = new Map(Core.PAYMENT_METHODS.map((p) => [p.id, p]));
     const groups = Core.groupTransactionsByDate(filtered);
     const localToday = Core.getTodayISO();
 
@@ -831,9 +1186,26 @@ import {
         title.className = 'tx-title';
         title.textContent = tx.note ? tx.note : cat.name;
 
+        if (isPending) {
+          const due = Core.getDueInfo(tx.date, localToday);
+          if (due.label) {
+            const dueBadge = document.createElement('span');
+            dueBadge.className = `due-badge is-${due.level}`;
+            dueBadge.textContent = due.label;
+            title.appendChild(dueBadge);
+          }
+        }
+
+        const pm = pmMap.get(Core.normalizePaymentMethod(tx.paymentMethod));
         const sub = document.createElement('p');
         sub.className = 'tx-sub';
         sub.textContent = tx.note ? cat.name : tx.type === 'income' ? 'Ingreso' : 'Gasto';
+        if (pm) {
+          const walletTag = document.createElement('span');
+          walletTag.className = 'tx-wallet-tag';
+          walletTag.textContent = `· ${pm.name}`;
+          sub.appendChild(walletTag);
+        }
 
         info.appendChild(title);
         info.appendChild(sub);
@@ -899,8 +1271,11 @@ import {
     renderPeriodHeader();
     renderEntryForm();
     renderSummary(periodTxs);
+    renderWallets(periodTxs);
     renderFilterControls(periodTxs);
     renderBreakdown(periodTxs);
+    renderGoalsCard();
+    renderEvolutionCard();
     renderTransactionsList();
   }
 
@@ -912,6 +1287,8 @@ import {
       categories: data.categories,
       transactions: data.transactions,
       recurringTemplates: Array.isArray(data.recurringTemplates) ? data.recurringTemplates : [],
+      budgets: data.budgets && typeof data.budgets === 'object' ? data.budgets : {},
+      goalsDebts: Array.isArray(data.goalsDebts) ? data.goalsDebts : [],
     };
   }
 
@@ -1061,7 +1438,134 @@ import {
     updateEditTypeUI(tx.type);
     updateEditStatusUI(tx.status);
     populateEditCategories(tx.type, tx.categoryId);
+    populateWalletSelect(el.editWallet, tx.paymentMethod);
+    populateGoalSelect(el.editGoal, el.editGoalGroup, tx.goalId || '');
     openModal('editModal');
+  }
+
+  function renderBudgetsModal() {
+    showFormError(el.budgetsFormError, '');
+    el.budgetsList.replaceChildren();
+    const expenseCats = getCategoriesByType('expense');
+    const budgets = ui.state.budgets || {};
+
+    for (const cat of expenseCats) {
+      const row = document.createElement('div');
+      row.className = 'budget-row';
+
+      const labelWrap = document.createElement('label');
+      labelWrap.className = 'budget-cat-label';
+      labelWrap.htmlFor = `budget_${cat.id}`;
+
+      const badge = document.createElement('span');
+      badge.className = 'cat-icon-badge';
+      badge.style.backgroundColor = cat.color;
+      badge.appendChild(createIconSvg(cat.icon, 14));
+
+      const name = document.createElement('span');
+      name.textContent = cat.name;
+
+      labelWrap.appendChild(badge);
+      labelWrap.appendChild(name);
+
+      const box = document.createElement('div');
+      box.className = 'amount-box amount-box-compact';
+
+      const prefix = document.createElement('span');
+      prefix.className = 'currency-prefix';
+      prefix.textContent = '$';
+
+      const input = document.createElement('input');
+      input.id = `budget_${cat.id}`;
+      input.type = 'text';
+      input.inputMode = 'numeric';
+      input.autocomplete = 'off';
+      input.placeholder = 'Sin tope';
+      input.dataset.budgetCategoryId = cat.id;
+      input.value = budgets[cat.id] ? Core.formatAmountInput(budgets[cat.id]) : '';
+      input.addEventListener('input', () => {
+        input.value = Core.formatAmountInput(input.value);
+      });
+
+      box.appendChild(prefix);
+      box.appendChild(input);
+      row.appendChild(labelWrap);
+      row.appendChild(box);
+      el.budgetsList.appendChild(row);
+    }
+  }
+
+  function renderGoalsModal() {
+    document.querySelectorAll('[data-goal-kind]').forEach((btn) => {
+      const active = btn.dataset.goalKind === ui.goalKind;
+      btn.classList.toggle('is-active', active);
+      btn.classList.toggle('is-expense', active && ui.goalKind === 'debt');
+      btn.classList.toggle('is-income', active && ui.goalKind === 'goal');
+    });
+
+    el.goalInstallmentsRow.hidden = ui.goalKind !== 'debt';
+    el.goalSubmitBtn.textContent = ui.goalKind === 'debt' ? 'Guardar deuda' : 'Guardar meta';
+
+    el.goalsModalList.replaceChildren();
+    const goals = Core.computeGoalsProgress(ui.state.goalsDebts || [], ui.state.transactions);
+    if (goals.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'card-subtitle';
+      empty.textContent = 'Aún no tienes deudas ni metas registradas.';
+      el.goalsModalList.appendChild(empty);
+      return;
+    }
+
+    for (const g of goals) {
+      const row = document.createElement('div');
+      row.className = 'custom-cat-row';
+
+      const info = document.createElement('div');
+      info.className = 'recurring-info';
+
+      const title = document.createElement('p');
+      title.className = 'recurring-title';
+      title.textContent = `${g.kind === 'debt' ? 'Deuda' : 'Meta'}: ${g.title}`;
+
+      const sub = document.createElement('p');
+      sub.className = 'recurring-meta';
+      sub.textContent = `${Core.formatCOP(g.paidAmount)} / ${Core.formatCOP(g.targetAmount)} (${g.percentage}%)`;
+
+      info.appendChild(title);
+      info.appendChild(sub);
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'icon-btn';
+      delBtn.title = 'Eliminar';
+      delBtn.setAttribute('aria-label', `Eliminar ${g.title}`);
+      delBtn.appendChild(createIconSvg('trash', 15));
+      delBtn.addEventListener('click', async () => {
+        showFormError(el.goalFormError, '');
+        if (ui.mode === 'cloud') {
+          try {
+            await apiRequest(`/api/goals/${encodeURIComponent(g.id)}`, { method: 'DELETE' });
+            ui.state = Core.deleteGoalOrDebt(ui.state, g.id);
+            renderGoalsModal();
+            renderAll();
+            showToast(`"${g.title}" eliminado`);
+          } catch (err) {
+            showFormError(el.goalFormError, err.message);
+          }
+          return;
+        }
+
+        ui.state = Core.deleteGoalOrDebt(ui.state, g.id);
+        persistLocalIfNeeded();
+        renderGoalsModal();
+        renderAll();
+        showToast(`"${g.title}" eliminado`);
+      });
+
+      row.appendChild(info);
+      row.appendChild(delBtn);
+      el.goalsModalList.appendChild(row);
+    }
   }
 
   function populateRecurringCategories(type) {
@@ -1084,6 +1588,8 @@ import {
     });
 
     populateRecurringCategories(ui.recType);
+    populateWalletSelect(el.recWallet, el.recWallet.value || 'efectivo');
+    populateGoalSelect(el.recGoal, el.recGoalGroup, el.recGoal.value || '');
 
     const templates = Array.isArray(ui.state.recurringTemplates) ? ui.state.recurringTemplates : [];
     const totalExp = templates
@@ -1399,6 +1905,8 @@ import {
     bindAmountFormatting(el.txAmount);
     bindAmountFormatting(el.editAmount);
     bindAmountFormatting(el.recAmount);
+    bindAmountFormatting(el.goalTarget);
+    bindAmountFormatting(el.goalInitialPaid);
 
     // Theme toggles (main + auth)
     const toggleThemeHandler = () => {
@@ -1558,6 +2066,8 @@ import {
             categories: local.categories.filter((c) => !c.isDefault),
             transactions: local.transactions,
             recurringTemplates: local.recurringTemplates || [],
+            budgets: local.budgets || {},
+            goalsDebts: local.goalsDebts || [],
           }),
         });
         await refreshCloudState();
@@ -1624,6 +2134,8 @@ import {
         note: el.txNote.value,
         date: el.txDate.value,
         status: el.txPending && el.txPending.checked ? 'pending' : 'executed',
+        paymentMethod: ui.entryWallet,
+        goalId: el.txGoalSelect ? el.txGoalSelect.value || null : null,
       };
 
       if (ui.mode === 'cloud') {
@@ -1648,6 +2160,8 @@ import {
           }
           el.txAmount.value = '';
           el.txNote.value = '';
+          ui.entryGoalId = '';
+          if (el.txGoalSelect) el.txGoalSelect.value = '';
           if (el.txPending) el.txPending.checked = false;
           renderAll();
 
@@ -1682,6 +2196,8 @@ import {
 
         el.txAmount.value = '';
         el.txNote.value = '';
+        ui.entryGoalId = '';
+        if (el.txGoalSelect) el.txGoalSelect.value = '';
         if (el.txPending) el.txPending.checked = false;
         renderAll();
 
@@ -1753,6 +2269,17 @@ import {
 
     el.btnQuickGenerateRecurring.addEventListener('click', handleGenerateRecurringMonth);
 
+    el.dueAlertPill.addEventListener('click', () => {
+      ui.filterStatus = 'pending';
+      renderAll();
+      el.transactionsList.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+
+    el.filterWallet.addEventListener('change', () => {
+      ui.filterWallet = el.filterWallet.value;
+      renderAll();
+    });
+
     el.filterCategory.addEventListener('change', () => {
       ui.filterCategoryId = el.filterCategory.value;
       renderAll();
@@ -1790,6 +2317,8 @@ import {
         note: el.editNote.value,
         date: el.editDate.value,
         status: ui.editStatus,
+        paymentMethod: el.editWallet.value,
+        goalId: el.editGoal ? el.editGoal.value || null : null,
       };
 
       if (ui.mode === 'cloud') {
@@ -1849,6 +2378,8 @@ import {
         categoryId: el.recCategory.value,
         note: el.recNote.value,
         dayOfMonth: Number(el.recDay.value || 1),
+        paymentMethod: el.recWallet.value,
+        goalId: el.recGoal ? el.recGoal.value || null : null,
       };
 
       if (ui.mode === 'cloud') {
@@ -1897,6 +2428,155 @@ import {
     });
 
     el.btnGenerateRecurringMonth.addEventListener('click', handleGenerateRecurringMonth);
+
+    // Budgets modal
+    el.btnOpenBudgets.addEventListener('click', () => {
+      renderBudgetsModal();
+      openModal('budgetsModal');
+    });
+
+    el.budgetsForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      showFormError(el.budgetsFormError, '');
+
+      const inputs = Array.from(el.budgetsList.querySelectorAll('input[data-budget-category-id]'));
+      const currentBudgets = ui.state.budgets || {};
+      const updates = [];
+
+      for (const input of inputs) {
+        const catId = input.dataset.budgetCategoryId;
+        const nextLimit = Core.parseCOPInput(input.value);
+        const prevLimit = Number(currentBudgets[catId] || 0);
+        if (nextLimit !== prevLimit) {
+          updates.push({ catId, nextLimit });
+        }
+      }
+
+      if (updates.length === 0) {
+        closeModal('budgetsModal');
+        return;
+      }
+
+      if (ui.mode === 'cloud') {
+        el.budgetsSaveBtn.disabled = true;
+        try {
+          for (const u of updates) {
+            await apiRequest(`/api/budgets/${encodeURIComponent(u.catId)}`, {
+              method: 'PUT',
+              body: JSON.stringify({ monthlyLimit: u.nextLimit }),
+            });
+            ui.state = Core.setCategoryBudget(ui.state, u.catId, u.nextLimit);
+          }
+          closeModal('budgetsModal');
+          renderAll();
+          showToast('Topes mensuales actualizados');
+        } catch (err) {
+          showFormError(el.budgetsFormError, err.message);
+        } finally {
+          el.budgetsSaveBtn.disabled = false;
+        }
+        return;
+      }
+
+      try {
+        for (const u of updates) {
+          ui.state = Core.setCategoryBudget(ui.state, u.catId, u.nextLimit);
+        }
+        persistLocalIfNeeded();
+        closeModal('budgetsModal');
+        renderAll();
+        showToast('Topes mensuales actualizados');
+      } catch (err) {
+        showFormError(el.budgetsFormError, err.message);
+      }
+    });
+
+    // Goals & Debts modal
+    const openGoals = () => {
+      showFormError(el.goalFormError, '');
+      renderGoalsModal();
+      openModal('goalsModal');
+    };
+    el.btnOpenGoals.addEventListener('click', openGoals);
+    el.btnManageGoals.addEventListener('click', openGoals);
+
+    document.querySelectorAll('[data-goal-kind]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.goalKind = btn.dataset.goalKind;
+        showFormError(el.goalFormError, '');
+        renderGoalsModal();
+      });
+    });
+
+    el.goalForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      showFormError(el.goalFormError, '');
+
+      const payload = {
+        kind: ui.goalKind,
+        title: el.goalTitle.value,
+        targetAmount: Core.parseCOPInput(el.goalTarget.value),
+        initialPaid: Core.parseCOPInput(el.goalInitialPaid.value),
+        totalInstallments:
+          ui.goalKind === 'debt' && el.goalTotalInst.value
+            ? Number(el.goalTotalInst.value)
+            : null,
+        completedInstallments:
+          ui.goalKind === 'debt' && el.goalTotalInst.value
+            ? Number(el.goalDoneInst.value || 0)
+            : 0,
+      };
+
+      if (ui.mode === 'cloud') {
+        try {
+          Core.addGoalOrDebt(ui.state, payload);
+        } catch (err) {
+          showFormError(el.goalFormError, err.message);
+          return;
+        }
+
+        el.goalSubmitBtn.disabled = true;
+        try {
+          const data = await apiRequest('/api/goals', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+          ui.state = {
+            ...ui.state,
+            goalsDebts: [...(ui.state.goalsDebts || []), data.goal],
+          };
+          el.goalTitle.value = '';
+          el.goalTarget.value = '';
+          el.goalInitialPaid.value = '';
+          el.goalTotalInst.value = '';
+          el.goalDoneInst.value = '0';
+          renderGoalsModal();
+          renderAll();
+          showToast(`"${data.goal.title}" guardado`);
+        } catch (err) {
+          showFormError(el.goalFormError, err.message);
+        } finally {
+          el.goalSubmitBtn.disabled = false;
+        }
+        return;
+      }
+
+      try {
+        const res = Core.addGoalOrDebt(ui.state, payload);
+        ui.state = res.state;
+        persistLocalIfNeeded();
+        el.goalTitle.value = '';
+        el.goalTarget.value = '';
+        el.goalInitialPaid.value = '';
+        el.goalTotalInst.value = '';
+        el.goalDoneInst.value = '0';
+        renderGoalsModal();
+        renderAll();
+        showToast(`"${res.goal.title}" guardado`);
+      } catch (err) {
+        showFormError(el.goalFormError, err.message);
+      }
+    });
 
     // Categories modal
     const openCategories = (preferredType) => {
@@ -1999,6 +2679,8 @@ import {
               categories: restored.categories.filter((c) => !c.isDefault),
               transactions: restored.transactions,
               recurringTemplates: restored.recurringTemplates || [],
+              budgets: restored.budgets || {},
+              goalsDebts: restored.goalsDebts || [],
             }),
           });
           await refreshCloudState();
@@ -2030,6 +2712,8 @@ import {
           await refreshCloudState();
           ui.filterCategoryId = 'all';
           ui.filterType = 'all';
+          ui.filterStatus = 'all';
+          ui.filterWallet = 'all';
           ui.filterSearch = '';
           el.filterSearch.value = '';
           closeModal('backupModal');
@@ -2044,6 +2728,8 @@ import {
       ui.state = Core.createInitialState();
       ui.filterCategoryId = 'all';
       ui.filterType = 'all';
+      ui.filterStatus = 'all';
+      ui.filterWallet = 'all';
       ui.filterSearch = '';
       el.filterSearch.value = '';
       persistLocalIfNeeded();

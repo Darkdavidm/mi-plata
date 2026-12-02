@@ -6,9 +6,12 @@ import {
   clampDayInMonth,
   generateId,
   jsonResponse,
+  normalizePaymentMethod,
   readJsonBody,
+  sanitizeId,
   toIsoString,
   validatePositiveInt,
+  type RecurringTemplateRecord,
   type TransactionRecord,
   type TxType,
 } from '../lib/domain.mts';
@@ -54,7 +57,7 @@ export default async (req: Request, context: Context) => {
     }
 
     const templates = await db.sql`
-      SELECT id, type, amount, category_id, note, day_of_month
+      SELECT id, type, amount, category_id, note, day_of_month, payment_method, goal_id
       FROM recurring_templates
       WHERE user_id = ${user.id}
       ORDER BY day_of_month ASC, created_at ASC
@@ -91,15 +94,17 @@ export default async (req: Request, context: Context) => {
         const categoryId = String(tpl.category_id);
         const note = typeof tpl.note === 'string' ? tpl.note : '';
         const date = clampDayInMonth(monthKey, Number(tpl.day_of_month) || 1);
+        const paymentMethod = normalizePaymentMethod(tpl.payment_method);
+        const goalId = typeof tpl.goal_id === 'string' && tpl.goal_id ? tpl.goal_id : null;
         const createdAt = new Date(baseMs + i).toISOString();
 
         await client.query(
-          `INSERT INTO transactions (id, user_id, type, amount, category_id, note, tx_date, status, template_id, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9)`,
-          [txId, user.id, type, amount, categoryId, note, date, tplId, createdAt]
+          `INSERT INTO transactions (id, user_id, type, amount, category_id, note, tx_date, status, payment_method, template_id, goal_id, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9, $10, $11)`,
+          [txId, user.id, type, amount, categoryId, note, date, paymentMethod, tplId, goalId, createdAt]
         );
 
-        created.push({
+        const txObj: TransactionRecord = {
           id: txId,
           type,
           amount,
@@ -107,9 +112,14 @@ export default async (req: Request, context: Context) => {
           note,
           date,
           status: 'pending',
+          paymentMethod,
           templateId: tplId,
           createdAt,
-        });
+        };
+        if (goalId) {
+          txObj.goalId = goalId;
+        }
+        created.push(txObj);
       }
 
       await client.query('COMMIT');
@@ -159,30 +169,36 @@ export default async (req: Request, context: Context) => {
       return jsonResponse({ error: 'El día del mes debe estar entre 1 y 31.' }, 400);
     }
 
+    const paymentMethod = normalizePaymentMethod(body.paymentMethod);
+    const goalId =
+      typeof body.goalId === 'string' && body.goalId.trim()
+        ? sanitizeId(body.goalId, 'goal')
+        : null;
     const id = generateId('rec');
     const createdAt = new Date().toISOString();
 
     const rows = await db.sql`
-      INSERT INTO recurring_templates (id, user_id, type, amount, category_id, note, day_of_month, created_at)
-      VALUES (${id}, ${user.id}, ${type}, ${amount}, ${categoryId}, ${note}, ${dayOfMonth}, ${createdAt})
-      RETURNING id, type, amount, category_id, note, day_of_month, created_at
+      INSERT INTO recurring_templates (id, user_id, type, amount, category_id, note, day_of_month, payment_method, goal_id, created_at)
+      VALUES (${id}, ${user.id}, ${type}, ${amount}, ${categoryId}, ${note}, ${dayOfMonth}, ${paymentMethod}, ${goalId}, ${createdAt})
+      RETURNING id, type, amount, category_id, note, day_of_month, payment_method, goal_id, created_at
     `;
 
     const row = rows[0] as Record<string, unknown>;
-    return jsonResponse(
-      {
-        template: {
-          id: String(row.id),
-          type: row.type === 'income' ? 'income' : 'expense',
-          amount: Number(row.amount),
-          categoryId: String(row.category_id),
-          note: String(row.note),
-          dayOfMonth: Number(row.day_of_month),
-          createdAt: toIsoString(row.created_at),
-        },
-      },
-      201
-    );
+    const template: RecurringTemplateRecord = {
+      id: String(row.id),
+      type: row.type === 'income' ? 'income' : 'expense',
+      amount: Number(row.amount),
+      categoryId: String(row.category_id),
+      note: String(row.note),
+      dayOfMonth: Number(row.day_of_month),
+      paymentMethod: normalizePaymentMethod(row.payment_method),
+      createdAt: toIsoString(row.created_at),
+    };
+    if (typeof row.goal_id === 'string' && row.goal_id) {
+      template.goalId = row.goal_id;
+    }
+
+    return jsonResponse({ template }, 201);
   }
 
   if (req.method === 'DELETE') {

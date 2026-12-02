@@ -1,4 +1,4 @@
-const CACHE_NAME = 'miplata-shell-v4';
+const CACHE_NAME = 'miplata-shell-v5';
 
 const PRECACHE_ASSETS = [
   './',

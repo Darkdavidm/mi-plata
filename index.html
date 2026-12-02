@@ -215,6 +215,7 @@
               aria-pressed="false"
               title="Cambiar a modo oscuro"
             ></button>
+            <button type="button" id="btnOpenGoals" class="btn-secondary">Metas</button>
             <button type="button" id="btnOpenRecurring" class="btn-secondary">Fijos</button>
             <button type="button" id="btnOpenCategories" class="btn-secondary">Categorías</button>
             <button type="button" id="btnOpenBackup" class="btn-secondary">Respaldo / CSV</button>
@@ -278,6 +279,18 @@
                 </div>
 
                 <div class="field-group">
+                  <span class="field-label">Medio de pago</span>
+                  <div id="txWalletGrid" class="wallet-pills" role="radiogroup" aria-label="Medio de pago"></div>
+                </div>
+
+                <div id="txGoalGroup" class="field-group" hidden>
+                  <label for="txGoalSelect" class="field-label">Vincular a deuda o meta <span class="label-optional">(opcional)</span></label>
+                  <select id="txGoalSelect" class="text-input">
+                    <option value="">Ninguna</option>
+                  </select>
+                </div>
+
+                <div class="field-group">
                   <label for="txNote" class="field-label">Descripción <span class="label-optional">(opcional)</span></label>
                   <input
                     id="txNote"
@@ -333,7 +346,10 @@
                   <p id="summaryHeading" class="hero-eyebrow">Disponible en Diciembre 2026</p>
                   <p id="summaryBalance" class="hero-balance">$ 0</p>
                 </div>
-                <span id="summaryStatusPill" class="status-pill">Sin movimientos aún</span>
+                <div class="hero-pills">
+                  <button type="button" id="dueAlertPill" class="due-alert-pill" hidden></button>
+                  <span id="summaryStatusPill" class="status-pill">Sin movimientos aún</span>
+                </div>
               </div>
               <p id="summaryMessage" class="hero-message">
                 Empieza registrando tu último gasto o ingreso; tomará menos de 5 segundos.
@@ -381,6 +397,17 @@
               </div>
             </section>
 
+            <!-- Tarjeta de Bolsillos / Medios de pago -->
+            <section id="walletsCard" class="card wallets-card" aria-labelledby="walletsHeading">
+              <div class="card-head">
+                <div>
+                  <h2 id="walletsHeading" class="card-title">Bolsillos y medios de pago</h2>
+                  <p class="card-subtitle">Toca un bolsillo para filtrar sus movimientos</p>
+                </div>
+              </div>
+              <div id="walletsGrid" class="wallet-grid"></div>
+            </section>
+
             <!-- Tarjeta de Desglose por Categoría -->
             <section class="card breakdown-card" aria-labelledby="breakdownHeading">
               <div class="card-head">
@@ -388,12 +415,42 @@
                   <h2 id="breakdownHeading" class="card-title">¿En qué se va tu plata?</h2>
                   <p class="card-subtitle">Toca una categoría para filtrar tus movimientos</p>
                 </div>
-                <div class="mini-segmented" role="group" aria-label="Ver desglose por tipo">
-                  <button type="button" class="mini-seg-btn is-active" data-breakdown-type="expense" aria-pressed="true">Gastos</button>
-                  <button type="button" class="mini-seg-btn" data-breakdown-type="income" aria-pressed="false">Ingresos</button>
+                <div class="breakdown-head-controls">
+                  <button type="button" id="btnOpenBudgets" class="btn-secondary btn-compact">Topes</button>
+                  <div class="mini-segmented" role="group" aria-label="Ver desglose por tipo">
+                    <button type="button" class="mini-seg-btn is-active" data-breakdown-type="expense" aria-pressed="true">Gastos</button>
+                    <button type="button" class="mini-seg-btn" data-breakdown-type="income" aria-pressed="false">Ingresos</button>
+                  </div>
                 </div>
               </div>
               <div id="breakdownList" class="breakdown-list"></div>
+            </section>
+
+            <!-- Tarjeta de Deudas por cuotas y Metas de ahorro -->
+            <section id="goalsCard" class="card goals-card" aria-labelledby="goalsHeading">
+              <div class="card-head">
+                <div>
+                  <h2 id="goalsHeading" class="card-title">Deudas y metas de ahorro</h2>
+                  <p class="card-subtitle">Avanza automáticamente al marcar tus pagos como ejecutados</p>
+                </div>
+                <button type="button" id="btnManageGoals" class="btn-secondary btn-compact">Gestionar</button>
+              </div>
+              <div id="goalsList" class="goals-list"></div>
+            </section>
+
+            <!-- Tarjeta de Evolución de últimos 6 meses -->
+            <section id="evolutionCard" class="card evolution-card" aria-labelledby="evolutionHeading">
+              <div class="card-head">
+                <div>
+                  <h2 id="evolutionHeading" class="card-title">Evolución (últimos 6 meses)</h2>
+                  <p id="evolutionComparison" class="card-subtitle">Comparativa mensual de tus gastos</p>
+                </div>
+              </div>
+              <div id="evolutionChart" class="evolution-chart" aria-label="Gráfico de ingresos y gastos de los últimos 6 meses"></div>
+              <div class="evolution-legend">
+                <span><i class="legend-dot is-income"></i> Ingresos</span>
+                <span><i class="legend-dot is-expense"></i> Gastos</span>
+              </div>
             </section>
 
             <!-- Tarjeta de Historial de Movimientos -->
@@ -434,16 +491,22 @@
                 </select>
               </div>
 
-              <div class="status-filter-row" role="group" aria-label="Filtrar por estado">
-                <button type="button" class="filter-pill is-active" data-filter-status="all" aria-pressed="true">
-                  Todos los estados
-                </button>
-                <button type="button" class="filter-pill" data-filter-status="pending" aria-pressed="false">
-                  Pendientes <span id="pendingCountBadge" class="count-chip" hidden>0</span>
-                </button>
-                <button type="button" class="filter-pill" data-filter-status="executed" aria-pressed="false">
-                  Ejecutados
-                </button>
+              <div class="status-filter-row-wrap">
+                <div class="status-filter-row" role="group" aria-label="Filtrar por estado">
+                  <button type="button" class="filter-pill is-active" data-filter-status="all" aria-pressed="true">
+                    Todos los estados
+                  </button>
+                  <button type="button" class="filter-pill" data-filter-status="pending" aria-pressed="false">
+                    Pendientes <span id="pendingCountBadge" class="count-chip" hidden>0</span>
+                  </button>
+                  <button type="button" class="filter-pill" data-filter-status="executed" aria-pressed="false">
+                    Ejecutados
+                  </button>
+                </div>
+
+                <select id="filterWallet" class="select-input wallet-filter-select" aria-label="Filtrar por medio de pago">
+                  <option value="all">Todos los bolsillos</option>
+                </select>
               </div>
 
               <div id="transactionsList" class="transactions-list"></div>
@@ -491,6 +554,18 @@
           </div>
 
           <div class="field-group">
+            <label for="editWallet" class="field-label">Medio de pago</label>
+            <select id="editWallet" class="text-input"></select>
+          </div>
+
+          <div id="editGoalGroup" class="field-group" hidden>
+            <label for="editGoal" class="field-label">Deuda o meta vinculada</label>
+            <select id="editGoal" class="text-input">
+              <option value="">Ninguna</option>
+            </select>
+          </div>
+
+          <div class="field-group">
             <span class="field-label">Estado</span>
             <div class="segmented-control" role="group" aria-label="Estado del movimiento">
               <button type="button" class="seg-btn is-active" data-edit-status="executed">Ejecutado</button>
@@ -505,6 +580,88 @@
             <button type="submit" class="btn-primary">Guardar cambios</button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- Modal: Topes por categoría -->
+    <div id="budgetsModal" class="modal-backdrop" hidden>
+      <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="budgetsModalTitle">
+        <div class="modal-head">
+          <h3 id="budgetsModalTitle" class="modal-title">Topes mensuales por categoría</h3>
+          <button type="button" class="icon-btn" data-close-modal="budgetsModal" aria-label="Cerrar">✕</button>
+        </div>
+        <p class="modal-intro">
+          Define un límite mensual opcional para tus categorías de gasto. Déjalo vacío para quitar el tope.
+        </p>
+        <form id="budgetsForm" novalidate>
+          <div id="budgetsList" class="budgets-list"></div>
+          <p id="budgetsFormError" class="form-error" role="alert" hidden></p>
+          <div class="modal-actions">
+            <button type="button" class="btn-secondary" data-close-modal="budgetsModal">Cancelar</button>
+            <button type="submit" id="budgetsSaveBtn" class="btn-primary">Guardar topes</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Modal: Deudas y metas -->
+    <div id="goalsModal" class="modal-backdrop" hidden>
+      <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="goalsModalTitle">
+        <div class="modal-head">
+          <h3 id="goalsModalTitle" class="modal-title">Deudas por cuotas y metas</h3>
+          <button type="button" class="icon-btn" data-close-modal="goalsModal" aria-label="Cerrar">✕</button>
+        </div>
+        <p class="modal-intro">
+          Crea una deuda o meta de ahorro y vincula tus pagos o abonos para ver tu progreso real.
+        </p>
+
+        <form id="goalForm" class="new-cat-form" novalidate>
+          <div class="segmented-control" role="group" aria-label="Tipo">
+            <button type="button" class="seg-btn is-active is-expense" data-goal-kind="debt">Deuda</button>
+            <button type="button" class="seg-btn" data-goal-kind="goal">Meta de ahorro</button>
+          </div>
+
+          <div class="field-group">
+            <label for="goalTitle" class="field-label">Nombre</label>
+            <input id="goalTitle" type="text" maxlength="60" placeholder="Ej. Crédito moto, Fondo emergencia" class="text-input" required />
+          </div>
+
+          <div class="recurring-form-row">
+            <div class="field-group">
+              <label for="goalTarget" class="field-label">Valor total (COP)</label>
+              <div class="amount-box amount-box-compact">
+                <span class="currency-prefix" aria-hidden="true">$</span>
+                <input id="goalTarget" type="text" inputmode="numeric" autocomplete="off" placeholder="0" required />
+              </div>
+            </div>
+            <div class="field-group">
+              <label for="goalInitialPaid" class="field-label">Ya abonado</label>
+              <div class="amount-box amount-box-compact">
+                <span class="currency-prefix" aria-hidden="true">$</span>
+                <input id="goalInitialPaid" type="text" inputmode="numeric" autocomplete="off" placeholder="0" />
+              </div>
+            </div>
+          </div>
+
+          <div id="goalInstallmentsRow" class="recurring-form-row">
+            <div class="field-group">
+              <label for="goalTotalInst" class="field-label">Total cuotas <span class="label-optional">(opc.)</span></label>
+              <input id="goalTotalInst" type="number" min="1" max="360" placeholder="Ej. 12" class="text-input" />
+            </div>
+            <div class="field-group">
+              <label for="goalDoneInst" class="field-label">Cuotas pagadas</label>
+              <input id="goalDoneInst" type="number" min="0" max="360" value="0" class="text-input" />
+            </div>
+          </div>
+
+          <p id="goalFormError" class="form-error" role="alert" hidden></p>
+          <button type="submit" id="goalSubmitBtn" class="btn-primary">Guardar deuda / meta</button>
+        </form>
+
+        <div class="custom-cat-section">
+          <h4 class="section-mini-title">Tus deudas y metas</h4>
+          <div id="goalsModalList" class="custom-cat-list"></div>
+        </div>
       </div>
     </div>
 
@@ -547,6 +704,18 @@
           <div class="field-group">
             <label for="recCategory" class="field-label">Categoría</label>
             <select id="recCategory" class="text-input"></select>
+          </div>
+
+          <div class="field-group">
+            <label for="recWallet" class="field-label">Medio de pago</label>
+            <select id="recWallet" class="text-input"></select>
+          </div>
+
+          <div id="recGoalGroup" class="field-group" hidden>
+            <label for="recGoal" class="field-label">Vincular a deuda o meta <span class="label-optional">(opcional)</span></label>
+            <select id="recGoal" class="text-input">
+              <option value="">Ninguna</option>
+            </select>
           </div>
 
           <p id="recFormError" class="form-error" role="alert" hidden></p>

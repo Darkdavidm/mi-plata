@@ -5,6 +5,7 @@ import {
   DEFAULT_CATEGORIES,
   isValidDateISO,
   jsonResponse,
+  normalizePaymentMethod,
   normalizeStatus,
   readJsonBody,
   sanitizeId,
@@ -41,10 +42,14 @@ function mapTransactionRow(row: Record<string, unknown>): TransactionRecord {
     note: typeof row.note === 'string' ? row.note : '',
     date: String(row.tx_date),
     status: normalizeStatus(row.status),
+    paymentMethod: normalizePaymentMethod(row.payment_method),
     createdAt: toIsoString(row.created_at),
   };
   if (typeof row.template_id === 'string' && row.template_id) {
     tx.templateId = row.template_id;
+  }
+  if (typeof row.goal_id === 'string' && row.goal_id) {
+    tx.goalId = row.goal_id;
   }
   if (row.updated_at) {
     tx.updatedAt = toIsoString(row.updated_at);
@@ -90,16 +95,21 @@ export default async (req: Request, context: Context) => {
 
     const note = typeof body.note === 'string' ? body.note.trim().slice(0, 140) : '';
     const status = normalizeStatus(body.status);
+    const paymentMethod = normalizePaymentMethod(body.paymentMethod);
     const templateId =
       typeof body.templateId === 'string' && body.templateId.trim()
         ? sanitizeId(body.templateId, 'rec')
+        : null;
+    const goalId =
+      typeof body.goalId === 'string' && body.goalId.trim()
+        ? sanitizeId(body.goalId, 'goal')
         : null;
     const id = sanitizeId(body.id, 'tx');
     const createdAt = body.createdAt ? toIsoString(body.createdAt) : new Date().toISOString();
 
     const rows = await db.sql`
-      INSERT INTO transactions (id, user_id, type, amount, category_id, note, tx_date, status, template_id, created_at)
-      VALUES (${id}, ${user.id}, ${type}, ${amount}, ${categoryId}, ${note}, ${body.date}, ${status}, ${templateId}, ${createdAt})
+      INSERT INTO transactions (id, user_id, type, amount, category_id, note, tx_date, status, payment_method, template_id, goal_id, created_at)
+      VALUES (${id}, ${user.id}, ${type}, ${amount}, ${categoryId}, ${note}, ${body.date}, ${status}, ${paymentMethod}, ${templateId}, ${goalId}, ${createdAt})
       ON CONFLICT (user_id, id) DO UPDATE
       SET type = EXCLUDED.type,
           amount = EXCLUDED.amount,
@@ -107,8 +117,10 @@ export default async (req: Request, context: Context) => {
           note = EXCLUDED.note,
           tx_date = EXCLUDED.tx_date,
           status = EXCLUDED.status,
-          template_id = EXCLUDED.template_id
-      RETURNING id, type, amount, category_id, note, tx_date, status, template_id, created_at, updated_at
+          payment_method = EXCLUDED.payment_method,
+          template_id = EXCLUDED.template_id,
+          goal_id = EXCLUDED.goal_id
+      RETURNING id, type, amount, category_id, note, tx_date, status, payment_method, template_id, goal_id, created_at, updated_at
     `;
 
     return jsonResponse({ transaction: mapTransactionRow(rows[0] as Record<string, unknown>) }, 201);
@@ -137,7 +149,7 @@ export default async (req: Request, context: Context) => {
       SET status = ${body.status},
           updated_at = ${updatedAt}
       WHERE user_id = ${user.id} AND id = ${id}
-      RETURNING id, type, amount, category_id, note, tx_date, status, template_id, created_at, updated_at
+      RETURNING id, type, amount, category_id, note, tx_date, status, payment_method, template_id, goal_id, created_at, updated_at
     `;
 
     if (rows.length === 0) {
@@ -177,6 +189,11 @@ export default async (req: Request, context: Context) => {
 
     const note = typeof body.note === 'string' ? body.note.trim().slice(0, 140) : '';
     const status = normalizeStatus(body.status);
+    const paymentMethod = normalizePaymentMethod(body.paymentMethod);
+    const goalId =
+      typeof body.goalId === 'string' && body.goalId.trim()
+        ? sanitizeId(body.goalId, 'goal')
+        : null;
     const updatedAt = new Date().toISOString();
 
     const rows = await db.sql`
@@ -187,9 +204,11 @@ export default async (req: Request, context: Context) => {
           note = ${note},
           tx_date = ${body.date},
           status = ${status},
+          payment_method = ${paymentMethod},
+          goal_id = ${goalId},
           updated_at = ${updatedAt}
       WHERE user_id = ${user.id} AND id = ${id}
-      RETURNING id, type, amount, category_id, note, tx_date, status, template_id, created_at, updated_at
+      RETURNING id, type, amount, category_id, note, tx_date, status, payment_method, template_id, goal_id, created_at, updated_at
     `;
 
     if (rows.length === 0) {

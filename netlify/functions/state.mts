@@ -7,12 +7,15 @@ import {
   isValidDateISO,
   jsonResponse,
   normalizeHexColor,
+  normalizePaymentMethod,
   normalizeStatus,
   readJsonBody,
   sanitizeId,
   toIsoString,
   validatePositiveInt,
   type CategoryRecord,
+  type GoalDebtRecord,
+  type GoalKind,
   type RecurringTemplateRecord,
   type TransactionRecord,
   type TxType,
@@ -35,17 +38,30 @@ export default async (req: Request, _context: Context) => {
     `;
 
     const txRows = await db.sql`
-      SELECT id, type, amount, category_id, note, tx_date, status, template_id, created_at, updated_at
+      SELECT id, type, amount, category_id, note, tx_date, status, payment_method, template_id, goal_id, created_at, updated_at
       FROM transactions
       WHERE user_id = ${user.id}
       ORDER BY tx_date DESC, created_at DESC
     `;
 
     const recRows = await db.sql`
-      SELECT id, type, amount, category_id, note, day_of_month, created_at
+      SELECT id, type, amount, category_id, note, day_of_month, payment_method, goal_id, created_at
       FROM recurring_templates
       WHERE user_id = ${user.id}
       ORDER BY day_of_month ASC, created_at ASC
+    `;
+
+    const budgetRows = await db.sql`
+      SELECT category_id, monthly_limit
+      FROM category_budgets
+      WHERE user_id = ${user.id}
+    `;
+
+    const goalRows = await db.sql`
+      SELECT id, kind, title, target_amount, initial_paid, total_installments, completed_installments, created_at
+      FROM goals_debts
+      WHERE user_id = ${user.id}
+      ORDER BY created_at ASC
     `;
 
     const customCategories: CategoryRecord[] = catRows.map((row: Record<string, unknown>) => ({
@@ -66,10 +82,14 @@ export default async (req: Request, _context: Context) => {
         note: typeof row.note === 'string' ? row.note : '',
         date: String(row.tx_date),
         status: normalizeStatus(row.status),
+        paymentMethod: normalizePaymentMethod(row.payment_method),
         createdAt: toIsoString(row.created_at),
       };
       if (typeof row.template_id === 'string' && row.template_id) {
         tx.templateId = row.template_id;
+      }
+      if (typeof row.goal_id === 'string' && row.goal_id) {
+        tx.goalId = row.goal_id;
       }
       if (row.updated_at) {
         tx.updatedAt = toIsoString(row.updated_at);
@@ -77,13 +97,40 @@ export default async (req: Request, _context: Context) => {
       return tx;
     });
 
-    const recurringTemplates: RecurringTemplateRecord[] = recRows.map((row: Record<string, unknown>) => ({
+    const recurringTemplates: RecurringTemplateRecord[] = recRows.map((row: Record<string, unknown>) => {
+      const tpl: RecurringTemplateRecord = {
+        id: String(row.id),
+        type: row.type === 'income' ? 'income' : 'expense',
+        amount: Number(row.amount),
+        categoryId: String(row.category_id),
+        note: typeof row.note === 'string' ? row.note : '',
+        dayOfMonth: Number(row.day_of_month) || 1,
+        paymentMethod: normalizePaymentMethod(row.payment_method),
+        createdAt: toIsoString(row.created_at),
+      };
+      if (typeof row.goal_id === 'string' && row.goal_id) {
+        tpl.goalId = row.goal_id;
+      }
+      return tpl;
+    });
+
+    const budgets: Record<string, number> = {};
+    for (const row of budgetRows as Array<Record<string, unknown>>) {
+      const limit = Number(row.monthly_limit);
+      if (Number.isFinite(limit) && limit > 0) {
+        budgets[String(row.category_id)] = limit;
+      }
+    }
+
+    const goalsDebts: GoalDebtRecord[] = goalRows.map((row: Record<string, unknown>) => ({
       id: String(row.id),
-      type: row.type === 'income' ? 'income' : 'expense',
-      amount: Number(row.amount),
-      categoryId: String(row.category_id),
-      note: typeof row.note === 'string' ? row.note : '',
-      dayOfMonth: Number(row.day_of_month) || 1,
+      kind: row.kind === 'goal' ? 'goal' : 'debt',
+      title: String(row.title),
+      targetAmount: Number(row.target_amount),
+      initialPaid: Number(row.initial_paid || 0),
+      totalInstallments:
+        row.total_installments != null ? Number(row.total_installments) : null,
+      completedInstallments: Number(row.completed_installments || 0),
       createdAt: toIsoString(row.created_at),
     }));
 
@@ -101,6 +148,8 @@ export default async (req: Request, _context: Context) => {
       categories: [...DEFAULT_CATEGORIES, ...customCategories],
       transactions,
       recurringTemplates,
+      budgets,
+      goalsDebts,
     });
   }
 
@@ -110,6 +159,8 @@ export default async (req: Request, _context: Context) => {
       categories?: Array<Record<string, unknown>>;
       transactions?: Array<Record<string, unknown>>;
       recurringTemplates?: Array<Record<string, unknown>>;
+      budgets?: Record<string, unknown>;
+      goalsDebts?: Array<Record<string, unknown>>;
     };
 
     try {
@@ -122,8 +173,18 @@ export default async (req: Request, _context: Context) => {
     const rawCategories = Array.isArray(body.categories) ? body.categories : [];
     const rawTransactions = Array.isArray(body.transactions) ? body.transactions : [];
     const rawRecurring = Array.isArray(body.recurringTemplates) ? body.recurringTemplates : [];
+    const rawBudgets =
+      body.budgets && typeof body.budgets === 'object' && !Array.isArray(body.budgets)
+        ? body.budgets
+        : {};
+    const rawGoals = Array.isArray(body.goalsDebts) ? body.goalsDebts : [];
 
-    if (rawCategories.length > 100 || rawTransactions.length > 5000 || rawRecurring.length > 200) {
+    if (
+      rawCategories.length > 100 ||
+      rawTransactions.length > 5000 ||
+      rawRecurring.length > 200 ||
+      rawGoals.length > 200
+    ) {
       return jsonResponse({ error: 'El respaldo excede el tamaño máximo permitido.' }, 400);
     }
 
@@ -174,6 +235,10 @@ export default async (req: Request, _context: Context) => {
         typeof item.templateId === 'string' && item.templateId.trim()
           ? sanitizeId(item.templateId, 'rec')
           : null;
+      const goalId =
+        typeof item.goalId === 'string' && item.goalId.trim()
+          ? sanitizeId(item.goalId, 'goal')
+          : null;
 
       txToInsert.push({
         id: sanitizeId(item.id, 'tx'),
@@ -183,7 +248,9 @@ export default async (req: Request, _context: Context) => {
         note: typeof item.note === 'string' ? item.note.trim().slice(0, 140) : '',
         date: item.date,
         status: normalizeStatus(item.status),
+        paymentMethod: normalizePaymentMethod(item.paymentMethod),
         templateId,
+        goalId,
         createdAt: toIsoString(item.createdAt),
       });
     }
@@ -203,6 +270,10 @@ export default async (req: Request, _context: Context) => {
       const matchedCat = validCategories.get(rawCatId);
       const fallbackCat = type === 'income' ? 'otros_ingresos' : 'otros_gastos';
       const categoryId = matchedCat && matchedCat.type === type ? matchedCat.id : fallbackCat;
+      const goalId =
+        typeof item.goalId === 'string' && item.goalId.trim()
+          ? sanitizeId(item.goalId, 'goal')
+          : null;
 
       recurringToInsert.push({
         id: sanitizeId(item.id, 'rec'),
@@ -211,7 +282,53 @@ export default async (req: Request, _context: Context) => {
         categoryId,
         note,
         dayOfMonth,
+        paymentMethod: normalizePaymentMethod(item.paymentMethod),
+        goalId,
         createdAt: toIsoString(item.createdAt),
+      });
+    }
+
+    const budgetsToInsert: Array<{ categoryId: string; monthlyLimit: number }> = [];
+    for (const [catId, rawLimit] of Object.entries(rawBudgets)) {
+      const cat = validCategories.get(catId);
+      const limit = validatePositiveInt(rawLimit);
+      if (cat && cat.type === 'expense' && limit > 0) {
+        budgetsToInsert.push({ categoryId: catId, monthlyLimit: limit });
+      }
+    }
+
+    const goalsToInsert: GoalDebtRecord[] = [];
+    for (const g of rawGoals) {
+      if (!g || typeof g !== 'object') continue;
+      const kind: GoalKind | null =
+        g.kind === 'goal' ? 'goal' : g.kind === 'debt' ? 'debt' : null;
+      const title = typeof g.title === 'string' ? g.title.trim().slice(0, 60) : '';
+      const targetAmount = validatePositiveInt(g.targetAmount);
+      if (!kind || !title || targetAmount <= 0) continue;
+
+      const initialPaidRaw = Number(g.initialPaid || 0);
+      const initialPaid =
+        Number.isInteger(initialPaidRaw) && initialPaidRaw >= 0 ? initialPaidRaw : 0;
+      const totalInstallments =
+        g.totalInstallments != null &&
+        Number.isInteger(Number(g.totalInstallments)) &&
+        Number(g.totalInstallments) > 0
+          ? Number(g.totalInstallments)
+          : null;
+      const completedInstallments =
+        totalInstallments != null && Number.isInteger(Number(g.completedInstallments || 0))
+          ? Math.max(0, Math.min(totalInstallments, Number(g.completedInstallments || 0)))
+          : 0;
+
+      goalsToInsert.push({
+        id: sanitizeId(g.id, kind),
+        kind,
+        title,
+        targetAmount,
+        initialPaid,
+        totalInstallments,
+        completedInstallments,
+        createdAt: toIsoString(g.createdAt),
       });
     }
 
@@ -223,6 +340,8 @@ export default async (req: Request, _context: Context) => {
         await client.query('DELETE FROM transactions WHERE user_id = $1', [user.id]);
         await client.query('DELETE FROM user_categories WHERE user_id = $1', [user.id]);
         await client.query('DELETE FROM recurring_templates WHERE user_id = $1', [user.id]);
+        await client.query('DELETE FROM category_budgets WHERE user_id = $1', [user.id]);
+        await client.query('DELETE FROM goals_debts WHERE user_id = $1', [user.id]);
       }
 
       for (const cat of customToInsert) {
@@ -234,19 +353,58 @@ export default async (req: Request, _context: Context) => {
         );
       }
 
+      for (const g of goalsToInsert) {
+        await client.query(
+          `INSERT INTO goals_debts (id, user_id, kind, title, target_amount, initial_paid, total_installments, completed_installments, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           ON CONFLICT (user_id, id) DO NOTHING`,
+          [
+            g.id,
+            user.id,
+            g.kind,
+            g.title,
+            g.targetAmount,
+            g.initialPaid,
+            g.totalInstallments,
+            g.completedInstallments,
+            g.createdAt,
+          ]
+        );
+      }
+
+      for (const b of budgetsToInsert) {
+        await client.query(
+          `INSERT INTO category_budgets (user_id, category_id, monthly_limit)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (user_id, category_id) DO UPDATE SET monthly_limit = EXCLUDED.monthly_limit`,
+          [user.id, b.categoryId, b.monthlyLimit]
+        );
+      }
+
       for (const tpl of recurringToInsert) {
         await client.query(
-          `INSERT INTO recurring_templates (id, user_id, type, amount, category_id, note, day_of_month, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          `INSERT INTO recurring_templates (id, user_id, type, amount, category_id, note, day_of_month, payment_method, goal_id, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
            ON CONFLICT (user_id, id) DO NOTHING`,
-          [tpl.id, user.id, tpl.type, tpl.amount, tpl.categoryId, tpl.note, tpl.dayOfMonth, tpl.createdAt]
+          [
+            tpl.id,
+            user.id,
+            tpl.type,
+            tpl.amount,
+            tpl.categoryId,
+            tpl.note,
+            tpl.dayOfMonth,
+            tpl.paymentMethod,
+            tpl.goalId ?? null,
+            tpl.createdAt,
+          ]
         );
       }
 
       for (const tx of txToInsert) {
         await client.query(
-          `INSERT INTO transactions (id, user_id, type, amount, category_id, note, tx_date, status, template_id, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+          `INSERT INTO transactions (id, user_id, type, amount, category_id, note, tx_date, status, payment_method, template_id, goal_id, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
            ON CONFLICT (user_id, id) DO NOTHING`,
           [
             tx.id,
@@ -257,7 +415,9 @@ export default async (req: Request, _context: Context) => {
             tx.note,
             tx.date,
             tx.status,
+            tx.paymentMethod,
             tx.templateId ?? null,
+            tx.goalId ?? null,
             tx.createdAt,
           ]
         );
@@ -276,6 +436,7 @@ export default async (req: Request, _context: Context) => {
       importedTransactions: txToInsert.length,
       importedCategories: customToInsert.length,
       importedRecurring: recurringToInsert.length,
+      importedGoals: goalsToInsert.length,
     });
   }
 
@@ -286,6 +447,8 @@ export default async (req: Request, _context: Context) => {
       await client.query('DELETE FROM transactions WHERE user_id = $1', [user.id]);
       await client.query('DELETE FROM user_categories WHERE user_id = $1', [user.id]);
       await client.query('DELETE FROM recurring_templates WHERE user_id = $1', [user.id]);
+      await client.query('DELETE FROM category_budgets WHERE user_id = $1', [user.id]);
+      await client.query('DELETE FROM goals_debts WHERE user_id = $1', [user.id]);
       await client.query('COMMIT');
     } catch (err) {
       await client.query('ROLLBACK');
