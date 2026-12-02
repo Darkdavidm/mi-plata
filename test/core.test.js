@@ -468,3 +468,83 @@ test('6-month evolution, month comparison, goals/debts, and backup roundtrip', (
   assert.equal(state.goalsDebts.length, 0);
   assert.equal(state.transactions.every((t) => !t.goalId), true);
 });
+
+test('Carryover pending from previous months and scheduled goal amount', () => {
+  assert.equal(Core.formatShortMonth('2026-11-15'), 'nov');
+  assert.equal(
+    Core.computeGoalScheduledAmount({
+      targetAmount: 1200000,
+      initialPaid: 200000,
+      totalInstallments: 12,
+      completedInstallments: 2,
+    }),
+    100000
+  );
+  assert.equal(
+    Core.computeGoalScheduledAmount({
+      targetAmount: 1200000,
+      initialPaid: 200000,
+      totalInstallments: 12,
+      completedInstallments: 2,
+      monthlyAmount: 150000,
+    }),
+    150000
+  );
+  assert.equal(
+    Core.computeGoalScheduledAmount({
+      targetAmount: 500000,
+      initialPaid: 100000,
+    }),
+    400000
+  );
+
+  let state = Core.createInitialState();
+  // Past month executed -> must NOT carry over
+  state = Core.addTransaction(state, {
+    type: 'expense',
+    amount: 50000,
+    categoryId: 'alimentacion',
+    date: '2026-11-10',
+    status: 'executed',
+  }).state;
+  // Past month pending -> MUST carry over into 2026-12
+  state = Core.addTransaction(state, {
+    type: 'expense',
+    amount: 400000,
+    categoryId: 'deudas',
+    note: 'Deuda nov',
+    date: '2026-11-25',
+    status: 'pending',
+  }).state;
+  // Current month executed
+  state = Core.addTransaction(state, {
+    type: 'income',
+    amount: 1000000,
+    categoryId: 'salario',
+    date: '2026-12-01',
+    status: 'executed',
+  }).state;
+  // Future month pending -> must NOT carry over into 2026-12
+  state = Core.addTransaction(state, {
+    type: 'expense',
+    amount: 200000,
+    categoryId: 'deudas',
+    date: '2027-01-05',
+    status: 'pending',
+  }).state;
+
+  const decStrict = Core.filterTransactions(state.transactions, { monthKey: '2026-12' });
+  assert.equal(decStrict.length, 1);
+
+  const decCarry = Core.filterTransactions(state.transactions, {
+    monthKey: '2026-12',
+    carryOverPending: true,
+  });
+  assert.equal(decCarry.length, 2);
+  assert.ok(decCarry.some((t) => t.note === 'Deuda nov'));
+
+  const summary = Core.computeSummary(decCarry);
+  assert.equal(summary.balance, 1000000);
+  assert.equal(summary.pendingExpense, 400000);
+  assert.equal(summary.projectedBalance, 600000);
+});

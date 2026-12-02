@@ -240,6 +240,9 @@ import {
     goalInstallmentsRow: document.getElementById('goalInstallmentsRow'),
     goalTotalInst: document.getElementById('goalTotalInst'),
     goalDoneInst: document.getElementById('goalDoneInst'),
+    goalMonthlyAmount: document.getElementById('goalMonthlyAmount'),
+    goalAddPending: document.getElementById('goalAddPending'),
+    goalAddRecurring: document.getElementById('goalAddRecurring'),
     goalFormError: document.getElementById('goalFormError'),
     goalSubmitBtn: document.getElementById('goalSubmitBtn'),
     goalsModalList: document.getElementById('goalsModalList'),
@@ -1103,6 +1106,7 @@ import {
       paymentMethod: ui.filterWallet,
       search: ui.filterSearch,
       categories: ui.state.categories,
+      carryOverPending: true,
     });
 
     el.historyCountLabel.textContent =
@@ -1187,6 +1191,13 @@ import {
         title.textContent = tx.note ? tx.note : cat.name;
 
         if (isPending) {
+          if (ui.selectedMonth !== 'all' && Core.getMonthKey(tx.date) < ui.selectedMonth) {
+            const carryBadge = document.createElement('span');
+            carryBadge.className = 'carryover-badge';
+            carryBadge.textContent = `De ${Core.formatShortMonth(tx.date)}`;
+            title.appendChild(carryBadge);
+          }
+
           const due = Core.getDueInfo(tx.date, localToday);
           if (due.label) {
             const dueBadge = document.createElement('span');
@@ -1264,6 +1275,7 @@ import {
     const periodTxs = Core.filterTransactions(ui.state.transactions, {
       monthKey: ui.selectedMonth,
       categories: ui.state.categories,
+      carryOverPending: true,
     });
 
     renderHeaderUser();
@@ -1309,14 +1321,29 @@ import {
 
   async function handleToggleStatus(tx) {
     const prevStatus = Core.normalizeStatus(tx.status);
+    const prevDate = tx.date;
     const nextStatus = prevStatus === 'pending' ? 'executed' : 'pending';
     const label = nextStatus === 'executed' ? 'Marcado como ejecutado' : 'Movido a pendiente';
 
+    const isCarriedOver =
+      nextStatus === 'executed' &&
+      ui.selectedMonth !== 'all' &&
+      Core.getMonthKey(prevDate) < ui.selectedMonth;
+    const localToday = Core.getTodayISO();
+    const paymentDate = isCarriedOver
+      ? ui.selectedMonth === Core.getMonthKey(localToday)
+        ? localToday
+        : `${ui.selectedMonth}-01`
+      : null;
+
     if (ui.mode === 'cloud') {
       try {
+        const patchBody = paymentDate
+          ? { status: nextStatus, date: paymentDate }
+          : { status: nextStatus };
         const data = await apiRequest(`/api/transactions/${encodeURIComponent(tx.id)}`, {
           method: 'PATCH',
-          body: JSON.stringify({ status: nextStatus }),
+          body: JSON.stringify(patchBody),
         });
         ui.state = {
           ...ui.state,
@@ -1325,9 +1352,12 @@ import {
         renderAll();
         showToast(label, async () => {
           try {
+            const undoBody = paymentDate
+              ? { status: prevStatus, date: prevDate }
+              : { status: prevStatus };
             const undoData = await apiRequest(`/api/transactions/${encodeURIComponent(tx.id)}`, {
               method: 'PATCH',
-              body: JSON.stringify({ status: prevStatus }),
+              body: JSON.stringify(undoBody),
             });
             ui.state = {
               ...ui.state,
@@ -1346,11 +1376,13 @@ import {
       return;
     }
 
-    ui.state = Core.updateTransaction(ui.state, tx.id, { status: nextStatus }).state;
+    const patch = paymentDate ? { status: nextStatus, date: paymentDate } : { status: nextStatus };
+    ui.state = Core.updateTransaction(ui.state, tx.id, patch).state;
     persistLocalIfNeeded();
     renderAll();
     showToast(label, () => {
-      ui.state = Core.updateTransaction(ui.state, tx.id, { status: prevStatus }).state;
+      const undoPatch = paymentDate ? { status: prevStatus, date: prevDate } : { status: prevStatus };
+      ui.state = Core.updateTransaction(ui.state, tx.id, undoPatch).state;
       persistLocalIfNeeded();
       renderAll();
     });
@@ -1907,6 +1939,7 @@ import {
     bindAmountFormatting(el.recAmount);
     bindAmountFormatting(el.goalTarget);
     bindAmountFormatting(el.goalInitialPaid);
+    bindAmountFormatting(el.goalMonthlyAmount);
 
     // Theme toggles (main + auth)
     const toggleThemeHandler = () => {
@@ -2492,8 +2525,30 @@ import {
     });
 
     // Goals & Debts modal
+    const updateGoalMonthlyPlaceholder = () => {
+      const suggested = Core.computeGoalScheduledAmount({
+        targetAmount: Core.parseCOPInput(el.goalTarget.value),
+        initialPaid: Core.parseCOPInput(el.goalInitialPaid.value),
+        totalInstallments:
+          ui.goalKind === 'debt' && el.goalTotalInst.value
+            ? Number(el.goalTotalInst.value)
+            : null,
+        completedInstallments:
+          ui.goalKind === 'debt' && el.goalTotalInst.value
+            ? Number(el.goalDoneInst.value || 0)
+            : 0,
+      });
+      el.goalMonthlyAmount.placeholder =
+        suggested > 0 ? `Auto (${Core.formatAmountInput(suggested)})` : 'Auto';
+    };
+
+    [el.goalTarget, el.goalInitialPaid, el.goalTotalInst, el.goalDoneInst].forEach((input) => {
+      input.addEventListener('input', updateGoalMonthlyPlaceholder);
+    });
+
     const openGoals = () => {
       showFormError(el.goalFormError, '');
+      updateGoalMonthlyPlaceholder();
       renderGoalsModal();
       openModal('goalsModal');
     };
@@ -2505,6 +2560,7 @@ import {
         ui.goalKind = btn.dataset.goalKind;
         showFormError(el.goalFormError, '');
         renderGoalsModal();
+        updateGoalMonthlyPlaceholder();
       });
     });
 
@@ -2512,19 +2568,59 @@ import {
       event.preventDefault();
       showFormError(el.goalFormError, '');
 
+      const targetAmount = Core.parseCOPInput(el.goalTarget.value);
+      const initialPaid = Core.parseCOPInput(el.goalInitialPaid.value);
+      const totalInstallments =
+        ui.goalKind === 'debt' && el.goalTotalInst.value
+          ? Number(el.goalTotalInst.value)
+          : null;
+      const completedInstallments =
+        ui.goalKind === 'debt' && el.goalTotalInst.value
+          ? Number(el.goalDoneInst.value || 0)
+          : 0;
+
+      const createPending = Boolean(el.goalAddPending && el.goalAddPending.checked);
+      const alsoCreateRecurring = createPending && Boolean(el.goalAddRecurring && el.goalAddRecurring.checked);
+      const scheduledAmount = createPending
+        ? Core.computeGoalScheduledAmount({
+            targetAmount,
+            initialPaid,
+            totalInstallments,
+            completedInstallments,
+            monthlyAmount: Core.parseCOPInput(el.goalMonthlyAmount.value),
+          })
+        : 0;
+
+      const localToday = Core.getTodayISO();
+      const targetMonth = ui.selectedMonth === 'all' ? Core.getMonthKey(localToday) : ui.selectedMonth;
+      const pendingDate =
+        targetMonth === Core.getMonthKey(localToday) ? localToday : `${targetMonth}-01`;
+
       const payload = {
         kind: ui.goalKind,
         title: el.goalTitle.value,
-        targetAmount: Core.parseCOPInput(el.goalTarget.value),
-        initialPaid: Core.parseCOPInput(el.goalInitialPaid.value),
-        totalInstallments:
-          ui.goalKind === 'debt' && el.goalTotalInst.value
-            ? Number(el.goalTotalInst.value)
-            : null,
-        completedInstallments:
-          ui.goalKind === 'debt' && el.goalTotalInst.value
-            ? Number(el.goalDoneInst.value || 0)
-            : 0,
+        targetAmount,
+        initialPaid,
+        totalInstallments,
+        completedInstallments,
+        createPending: createPending && scheduledAmount > 0,
+        pendingAmount: scheduledAmount,
+        pendingDate,
+        pendingPaymentMethod: ui.entryWallet,
+        alsoCreateRecurring,
+        recurringDay: Number(pendingDate.slice(8, 10)) || 1,
+      };
+
+      const resetGoalInputs = () => {
+        el.goalTitle.value = '';
+        el.goalTarget.value = '';
+        el.goalInitialPaid.value = '';
+        el.goalTotalInst.value = '';
+        el.goalDoneInst.value = '0';
+        el.goalMonthlyAmount.value = '';
+        if (el.goalAddPending) el.goalAddPending.checked = true;
+        if (el.goalAddRecurring) el.goalAddRecurring.checked = false;
+        updateGoalMonthlyPlaceholder();
       };
 
       if (ui.mode === 'cloud') {
@@ -2541,18 +2637,28 @@ import {
             method: 'POST',
             body: JSON.stringify(payload),
           });
-          ui.state = {
+          let nextState = {
             ...ui.state,
             goalsDebts: [...(ui.state.goalsDebts || []), data.goal],
           };
-          el.goalTitle.value = '';
-          el.goalTarget.value = '';
-          el.goalInitialPaid.value = '';
-          el.goalTotalInst.value = '';
-          el.goalDoneInst.value = '0';
+          if (data.recurringTemplate) {
+            nextState = {
+              ...nextState,
+              recurringTemplates: [...(nextState.recurringTemplates || []), data.recurringTemplate],
+            };
+          }
+          if (data.transaction) {
+            nextState = Core.restoreTransaction(nextState, data.transaction);
+          }
+          ui.state = nextState;
+          resetGoalInputs();
           renderGoalsModal();
           renderAll();
-          showToast(`"${data.goal.title}" guardado`);
+          showToast(
+            data.transaction
+              ? `"${data.goal.title}" creado y agendado como pendiente en este mes`
+              : `"${data.goal.title}" guardado`
+          );
         } catch (err) {
           showFormError(el.goalFormError, err.message);
         } finally {
@@ -2562,17 +2668,54 @@ import {
       }
 
       try {
-        const res = Core.addGoalOrDebt(ui.state, payload);
-        ui.state = res.state;
+        let res = Core.addGoalOrDebt(ui.state, payload);
+        let nextState = res.state;
+        let createdPending = false;
+
+        if (payload.createPending && scheduledAmount > 0) {
+          const categoryId = res.goal.kind === 'debt' ? 'deudas' : 'otros_gastos';
+          const note = res.goal.kind === 'debt' ? `Cuota ${res.goal.title}` : `Meta ${res.goal.title}`;
+          let templateId = null;
+
+          if (alsoCreateRecurring) {
+            const recRes = Core.addRecurringTemplate(nextState, {
+              type: 'expense',
+              amount: scheduledAmount,
+              categoryId,
+              note,
+              dayOfMonth: payload.recurringDay,
+              paymentMethod: payload.pendingPaymentMethod,
+              goalId: res.goal.id,
+            });
+            nextState = recRes.state;
+            templateId = recRes.template.id;
+          }
+
+          const txRes = Core.addTransaction(nextState, {
+            type: 'expense',
+            amount: scheduledAmount,
+            categoryId,
+            note,
+            date: pendingDate,
+            status: 'pending',
+            paymentMethod: payload.pendingPaymentMethod,
+            templateId,
+            goalId: res.goal.id,
+          });
+          nextState = txRes.state;
+          createdPending = true;
+        }
+
+        ui.state = nextState;
         persistLocalIfNeeded();
-        el.goalTitle.value = '';
-        el.goalTarget.value = '';
-        el.goalInitialPaid.value = '';
-        el.goalTotalInst.value = '';
-        el.goalDoneInst.value = '0';
+        resetGoalInputs();
         renderGoalsModal();
         renderAll();
-        showToast(`"${res.goal.title}" guardado`);
+        showToast(
+          createdPending
+            ? `"${res.goal.title}" creado y agendado como pendiente en este mes`
+            : `"${res.goal.title}" guardado`
+        );
       } catch (err) {
         showFormError(el.goalFormError, err.message);
       }

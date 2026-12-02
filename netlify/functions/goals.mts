@@ -3,12 +3,16 @@ import { getUser } from '@netlify/identity';
 import { getDatabase } from '@netlify/database';
 import {
   generateId,
+  isValidDateISO,
   jsonResponse,
+  normalizePaymentMethod,
   readJsonBody,
   toIsoString,
   validatePositiveInt,
   type GoalDebtRecord,
   type GoalKind,
+  type RecurringTemplateRecord,
+  type TransactionRecord,
 } from '../lib/domain.mts';
 
 export default async (req: Request, context: Context) => {
@@ -68,29 +72,139 @@ export default async (req: Request, context: Context) => {
       completedInstallments = parsedComp;
     }
 
-    const id = generateId(kind === 'debt' ? 'debt' : 'goal');
+    const createPending = Boolean(body.createPending);
+    const pendingAmount = createPending ? validatePositiveInt(body.pendingAmount) : 0;
+    const pendingDate = isValidDateISO(body.pendingDate) ? body.pendingDate : null;
+    const pendingPaymentMethod = normalizePaymentMethod(body.pendingPaymentMethod);
+    const alsoCreateRecurring = createPending && Boolean(body.alsoCreateRecurring);
+    const parsedRecDay = Number(body.recurringDay || (pendingDate ? Number(pendingDate.slice(8, 10)) : 1));
+    const recurringDay =
+      Number.isInteger(parsedRecDay) && parsedRecDay >= 1 && parsedRecDay <= 31 ? parsedRecDay : 1;
+
+    if (createPending && pendingAmount > 0 && !pendingDate) {
+      return jsonResponse({ error: 'Fecha inválida para el movimiento pendiente.' }, 400);
+    }
+
+    const goalId = generateId(kind === 'debt' ? 'debt' : 'goal');
     const createdAt = new Date().toISOString();
+    const categoryId = kind === 'debt' ? 'deudas' : 'otros_gastos';
+    const note = kind === 'debt' ? `Cuota ${title}` : `Meta ${title}`;
 
-    const rows = await db.sql`
-      INSERT INTO goals_debts (id, user_id, kind, title, target_amount, initial_paid, total_installments, completed_installments, created_at)
-      VALUES (${id}, ${user.id}, ${kind}, ${title}, ${targetAmount}, ${initialPaid}, ${totalInstallments}, ${completedInstallments}, ${createdAt})
-      RETURNING id, kind, title, target_amount, initial_paid, total_installments, completed_installments, created_at
-    `;
+    let goal: GoalDebtRecord | null = null;
+    let transaction: TransactionRecord | null = null;
+    let recurringTemplate: RecurringTemplateRecord | null = null;
 
-    const row = rows[0] as Record<string, unknown>;
-    const goal: GoalDebtRecord = {
-      id: String(row.id),
-      kind: row.kind === 'goal' ? 'goal' : 'debt',
-      title: String(row.title),
-      targetAmount: Number(row.target_amount),
-      initialPaid: Number(row.initial_paid || 0),
-      totalInstallments:
-        row.total_installments != null ? Number(row.total_installments) : null,
-      completedInstallments: Number(row.completed_installments || 0),
-      createdAt: toIsoString(row.created_at),
-    };
+    const client = await db.pool.connect();
+    try {
+      await client.query('BEGIN');
 
-    return jsonResponse({ goal }, 201);
+      const goalRes = await client.query(
+        `INSERT INTO goals_debts (id, user_id, kind, title, target_amount, initial_paid, total_installments, completed_installments, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         RETURNING id, kind, title, target_amount, initial_paid, total_installments, completed_installments, created_at`,
+        [
+          goalId,
+          user.id,
+          kind,
+          title,
+          targetAmount,
+          initialPaid,
+          totalInstallments,
+          completedInstallments,
+          createdAt,
+        ]
+      );
+      const grow = goalRes.rows[0] as Record<string, unknown>;
+      goal = {
+        id: String(grow.id),
+        kind: grow.kind === 'goal' ? 'goal' : 'debt',
+        title: String(grow.title),
+        targetAmount: Number(grow.target_amount),
+        initialPaid: Number(grow.initial_paid || 0),
+        totalInstallments:
+          grow.total_installments != null ? Number(grow.total_installments) : null,
+        completedInstallments: Number(grow.completed_installments || 0),
+        createdAt: toIsoString(grow.created_at),
+      };
+
+      if (createPending && pendingAmount > 0 && pendingDate) {
+        let templateId: string | null = null;
+
+        if (alsoCreateRecurring) {
+          templateId = generateId('rec');
+          const recCreatedAt = new Date(Date.now() + 1).toISOString();
+          await client.query(
+            `INSERT INTO recurring_templates (id, user_id, type, amount, category_id, note, day_of_month, payment_method, goal_id, created_at)
+             VALUES ($1, $2, 'expense', $3, $4, $5, $6, $7, $8, $9)`,
+            [
+              templateId,
+              user.id,
+              pendingAmount,
+              categoryId,
+              note,
+              recurringDay,
+              pendingPaymentMethod,
+              goalId,
+              recCreatedAt,
+            ]
+          );
+          recurringTemplate = {
+            id: templateId,
+            type: 'expense',
+            amount: pendingAmount,
+            categoryId,
+            note,
+            dayOfMonth: recurringDay,
+            paymentMethod: pendingPaymentMethod,
+            goalId,
+            createdAt: recCreatedAt,
+          };
+        }
+
+        const txId = generateId('tx');
+        const txCreatedAt = new Date(Date.now() + 2).toISOString();
+        await client.query(
+          `INSERT INTO transactions (id, user_id, type, amount, category_id, note, tx_date, status, payment_method, template_id, goal_id, created_at)
+           VALUES ($1, $2, 'expense', $3, $4, $5, $6, 'pending', $7, $8, $9, $10)`,
+          [
+            txId,
+            user.id,
+            pendingAmount,
+            categoryId,
+            note,
+            pendingDate,
+            pendingPaymentMethod,
+            templateId,
+            goalId,
+            txCreatedAt,
+          ]
+        );
+        transaction = {
+          id: txId,
+          type: 'expense',
+          amount: pendingAmount,
+          categoryId,
+          note,
+          date: pendingDate,
+          status: 'pending',
+          paymentMethod: pendingPaymentMethod,
+          goalId,
+          createdAt: txCreatedAt,
+        };
+        if (templateId) {
+          transaction.templateId = templateId;
+        }
+      }
+
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    return jsonResponse({ goal, transaction, recurringTemplate }, 201);
   }
 
   if (req.method === 'DELETE') {

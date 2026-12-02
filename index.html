@@ -654,6 +654,27 @@
             </div>
           </div>
 
+          <div class="field-group">
+            <label for="goalMonthlyAmount" class="field-label">
+              Cuota o aporte a agendar este mes (COP) <span class="label-optional">(auto si lo dejas vacío)</span>
+            </label>
+            <div class="amount-box amount-box-compact">
+              <span class="currency-prefix" aria-hidden="true">$</span>
+              <input id="goalMonthlyAmount" type="text" inputmode="numeric" autocomplete="off" placeholder="Auto" />
+            </div>
+          </div>
+
+          <div class="goal-options-stack">
+            <label class="pending-toggle" for="goalAddPending">
+              <input id="goalAddPending" type="checkbox" checked />
+              <span>Agregar de una como pendiente en este mes</span>
+            </label>
+            <label class="pending-toggle" for="goalAddRecurring">
+              <input id="goalAddRecurring" type="checkbox" />
+              <span>Repetir cada mes en Fijos</span>
+            </label>
+          </div>
+
           <p id="goalFormError" class="form-error" role="alert" hidden></p>
           <button type="submit" id="goalSubmitBtn" class="btn-primary">Guardar deuda / meta</button>
         </form>

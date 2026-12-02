@@ -174,6 +174,12 @@
     return `${monthName} ${y}`.trim();
   }
 
+  function formatShortMonth(dateISO) {
+    if (!isValidDateISO(dateISO)) return '';
+    const { month } = parseDateParts(dateISO);
+    return SPANISH_MONTHS_SHORT[month - 1] || '';
+  }
+
   /**
    * Formats a YYYY-MM-DD date header relative to local todayISO without timezone drift.
    */
@@ -694,6 +700,39 @@
     });
   }
 
+  function computeGoalScheduledAmount({
+    targetAmount,
+    initialPaid = 0,
+    totalInstallments = null,
+    completedInstallments = 0,
+    monthlyAmount = 0,
+  } = {}) {
+    const explicit =
+      typeof monthlyAmount === 'number' ? Math.round(monthlyAmount) : parseCOPInput(monthlyAmount);
+    if (Number.isInteger(explicit) && explicit > 0) {
+      return explicit;
+    }
+
+    const target =
+      typeof targetAmount === 'number' ? Math.round(targetAmount) : parseCOPInput(targetAmount);
+    const paid =
+      typeof initialPaid === 'number' ? Math.round(initialPaid) : parseCOPInput(initialPaid);
+    const remaining = Math.max(0, (Number.isInteger(target) ? target : 0) - (Number.isInteger(paid) && paid > 0 ? paid : 0));
+    if (remaining <= 0) return 0;
+
+    const totalInst =
+      totalInstallments !== undefined && totalInstallments !== null && totalInstallments !== ''
+        ? Number(totalInstallments)
+        : 0;
+    if (Number.isInteger(totalInst) && totalInst > 0) {
+      const doneInst = Math.max(0, Math.min(totalInst, Number(completedInstallments) || 0));
+      const remainingInst = Math.max(1, totalInst - doneInst);
+      return Math.max(1, Math.round(remaining / remainingInst));
+    }
+
+    return remaining;
+  }
+
   function filterTransactions(
     transactions,
     {
@@ -704,6 +743,7 @@
       paymentMethod = 'all',
       search = '',
       categories = [],
+      carryOverPending = false,
     } = {}
   ) {
     const query = typeof search === 'string' ? search.trim().toLowerCase() : '';
@@ -711,8 +751,16 @@
 
     return transactions
       .filter((tx) => {
-        if (monthKey && monthKey !== 'all' && getMonthKey(tx.date) !== monthKey) {
-          return false;
+        if (monthKey && monthKey !== 'all') {
+          const txMonth = getMonthKey(tx.date);
+          const isSameMonth = txMonth === monthKey;
+          const isCarriedOver =
+            carryOverPending === true &&
+            normalizeStatus(tx.status) === 'pending' &&
+            txMonth < monthKey;
+          if (!isSameMonth && !isCarriedOver) {
+            return false;
+          }
         }
         if (type && type !== 'all' && tx.type !== type) {
           return false;
@@ -1260,6 +1308,7 @@
     getMonthKey,
     shiftMonth,
     formatMonthLabel,
+    formatShortMonth,
     formatDayHeader,
     getDueInfo,
     createInitialState,
@@ -1276,6 +1325,7 @@
     addGoalOrDebt,
     deleteGoalOrDebt,
     computeGoalsProgress,
+    computeGoalScheduledAmount,
     filterTransactions,
     computeSummary,
     computeCategoryBreakdown,

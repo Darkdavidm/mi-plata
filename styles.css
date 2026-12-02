@@ -2120,6 +2120,30 @@ body,
   color: var(--muted);
 }
 
+.carryover-badge {
+  display: inline-block;
+  margin-left: 6px;
+  font-size: 0.71rem;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  vertical-align: middle;
+}
+
+.goal-options-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.goal-options-stack .pending-toggle {
+  margin-bottom: 0;
+}
+
+
 
 
 

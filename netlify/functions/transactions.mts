@@ -143,14 +143,31 @@ export default async (req: Request, context: Context) => {
       return jsonResponse({ error: 'Estado inválido.' }, 400);
     }
 
+    let nextDate: string | null = null;
+    if (body.date !== undefined && body.date !== null && body.date !== '') {
+      if (!isValidDateISO(body.date)) {
+        return jsonResponse({ error: 'Fecha inválida.' }, 400);
+      }
+      nextDate = body.date;
+    }
+
     const updatedAt = new Date().toISOString();
-    const rows = await db.sql`
-      UPDATE transactions
-      SET status = ${body.status},
-          updated_at = ${updatedAt}
-      WHERE user_id = ${user.id} AND id = ${id}
-      RETURNING id, type, amount, category_id, note, tx_date, status, payment_method, template_id, goal_id, created_at, updated_at
-    `;
+    const rows = nextDate
+      ? await db.sql`
+          UPDATE transactions
+          SET status = ${body.status},
+              tx_date = ${nextDate},
+              updated_at = ${updatedAt}
+          WHERE user_id = ${user.id} AND id = ${id}
+          RETURNING id, type, amount, category_id, note, tx_date, status, payment_method, template_id, goal_id, created_at, updated_at
+        `
+      : await db.sql`
+          UPDATE transactions
+          SET status = ${body.status},
+              updated_at = ${updatedAt}
+          WHERE user_id = ${user.id} AND id = ${id}
+          RETURNING id, type, amount, category_id, note, tx_date, status, payment_method, template_id, goal_id, created_at, updated_at
+        `;
 
     if (rows.length === 0) {
       return jsonResponse({ error: 'No se encontró el movimiento.' }, 404);
