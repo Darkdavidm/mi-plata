@@ -1,0 +1,18 @@
+{
+  "name": "MiPlata — Control de Gastos",
+  "short_name": "MiPlata",
+  "description": "Control sencillo y rápido de ingresos y gastos en pesos colombianos (COP).",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#F6F7F5",
+  "theme_color": "#0F766E",
+  "lang": "es-CO",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

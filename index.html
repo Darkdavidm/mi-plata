@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="es-CO">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0F766E" />
+    <title>MiPlata — Control de Gastos e Ingresos</title>
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('miplata_theme_v1');
+          var prefersDark =
+            window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var theme = saved === 'dark' || saved === 'light' ? saved : prefersDark ? 'dark' : 'light';
+          document.documentElement.dataset.theme = theme;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', theme === 'dark' ? '#0B1210' : '#0F766E');
+        } catch (e) {
+          document.documentElement.dataset.theme = 'light';
+        }
+      })();
+    </script>
+    <link rel="stylesheet" href="./styles.css" />
+    <script src="./core.js" defer></script>
+    <script src="./app.bundle.js" defer></script>
+  </head>
+  <body>
+    <!-- Pantalla de carga inicial -->
+    <div id="appLoading" class="loading-screen" role="status" aria-live="polite">
+      <div class="loading-card">
+        <img src="./icon.svg" alt="" width="44" height="44" class="brand-icon" />
+        <p class="loading-title">MiPlata</p>
+        <p id="appLoadingText" class="loading-subtitle">Preparando tu espacio...</p>
+      </div>
+    </div>
+
+    <!-- Pantalla de inicio de sesión / registro -->
+    <section id="authView" class="auth-view" aria-labelledby="authHeading" hidden>
+      <div class="auth-topbar">
+        <div class="brand">
+          <img src="./icon.svg" alt="" class="brand-icon" width="36" height="36" />
+          <div>
+            <h1 class="brand-title">MiPlata</h1>
+            <p class="brand-subtitle">Tu control diario en pesos (COP)</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          id="btnAuthTheme"
+          class="btn-secondary btn-theme"
+          aria-pressed="false"
+          title="Cambiar tema"
+        ></button>
+      </div>
+
+      <div class="card auth-card">
+        <div class="auth-intro">
+          <h2 id="authHeading" class="auth-title">Tu plata bajo control, en la nube</h2>
+          <p class="auth-subtitle">
+            Inicia sesión para guardar y sincronizar tus gastos e ingresos en tu celular y computador.
+          </p>
+        </div>
+
+        <div id="authTabs" class="segmented-control" role="tablist" aria-label="Modo de acceso">
+          <button
+            type="button"
+            id="tabLogin"
+            class="seg-btn is-active"
+            role="tab"
+            aria-selected="true"
+            data-auth-tab="login"
+          >
+            Iniciar sesión
+          </button>
+          <button
+            type="button"
+            id="tabSignup"
+            class="seg-btn"
+            role="tab"
+            aria-selected="false"
+            data-auth-tab="signup"
+          >
+            Crear cuenta
+          </button>
+        </div>
+
+        <!-- Formulario principal Login / Registro -->
+        <form id="authForm" novalidate>
+          <div id="authNameGroup" class="field-group" hidden>
+            <label for="authName" class="field-label">Tu nombre <span class="label-optional">(opcional)</span></label>
+            <input
+              id="authName"
+              type="text"
+              autocomplete="name"
+              maxlength="60"
+              placeholder="Ej. David"
+              class="text-input"
+            />
+          </div>
+
+          <div class="field-group">
+            <label for="authEmail" class="field-label">Correo electrónico</label>
+            <input
+              id="authEmail"
+              type="email"
+              autocomplete="email"
+              placeholder="tu@correo.com"
+              class="text-input"
+              required
+            />
+          </div>
+
+          <div class="field-group">
+            <div class="field-label-row">
+              <label for="authPassword" class="field-label">Contraseña</label>
+              <button type="button" id="btnForgotPassword" class="text-link">¿Olvidaste tu contraseña?</button>
+            </div>
+            <input
+              id="authPassword"
+              type="password"
+              autocomplete="current-password"
+              minlength="6"
+              placeholder="Mínimo 6 caracteres"
+              class="text-input"
+              required
+            />
+          </div>
+
+          <p id="authError" class="form-error" role="alert" hidden></p>
+          <p id="authInfo" class="form-info" role="status" hidden></p>
+
+          <button type="submit" id="authSubmitBtn" class="btn-primary">Entrar</button>
+        </form>
+
+        <!-- Formulario para aceptar invitación -->
+        <form id="inviteForm" novalidate hidden>
+          <p class="auth-subtitle">Has recibido una invitación. Elige una contraseña para activar tu cuenta:</p>
+          <div class="field-group">
+            <label for="invitePassword" class="field-label">Nueva contraseña</label>
+            <input
+              id="invitePassword"
+              type="password"
+              autocomplete="new-password"
+              minlength="6"
+              placeholder="Mínimo 6 caracteres"
+              class="text-input"
+              required
+            />
+          </div>
+          <p id="inviteError" class="form-error" role="alert" hidden></p>
+          <button type="submit" id="inviteSubmitBtn" class="btn-primary">Activar mi cuenta</button>
+        </form>
+
+        <!-- Formulario para establecer nueva contraseña tras enlace de recuperación -->
+        <form id="recoveryForm" novalidate hidden>
+          <p class="auth-subtitle">Escribe tu nueva contraseña para completar la recuperación:</p>
+          <div class="field-group">
+            <label for="recoveryPassword" class="field-label">Nueva contraseña</label>
+            <input
+              id="recoveryPassword"
+              type="password"
+              autocomplete="new-password"
+              minlength="6"
+              placeholder="Mínimo 6 caracteres"
+              class="text-input"
+              required
+            />
+          </div>
+          <p id="recoveryError" class="form-error" role="alert" hidden></p>
+          <button type="submit" id="recoverySubmitBtn" class="btn-primary">Guardar nueva contraseña</button>
+        </form>
+
+        <div id="oauthSection" class="oauth-section" hidden>
+          <div class="oauth-divider"><span>o continúa con</span></div>
+          <div id="oauthProviders" class="oauth-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Aplicación principal -->
+    <div id="appShell" hidden>
+      <header class="app-header">
+        <div class="container header-inner">
+          <div class="brand">
+            <img src="./icon.svg" alt="" class="brand-icon" width="36" height="36" />
+            <div>
+              <h1 class="brand-title">MiPlata</h1>
+              <p class="brand-subtitle">Tu control diario en pesos (COP)</p>
+            </div>
+          </div>
+
+          <nav class="period-switcher" aria-label="Selector de período">
+            <button type="button" id="btnPrevMonth" class="icon-btn" title="Mes anterior" aria-label="Mes anterior">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="15 18 9 12 15 6"></polyline>
+              </svg>
+            </button>
+            <button type="button" id="btnCurrentMonth" class="period-label" title="Volver al mes actual">Diciembre 2026</button>
+            <button type="button" id="btnNextMonth" class="icon-btn" title="Mes siguiente" aria-label="Mes siguiente">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="9 18 15 12 9 6"></polyline>
+              </svg>
+            </button>
+            <button type="button" id="btnToggleAllMonths" class="pill-toggle" aria-pressed="false">Todo</button>
+          </nav>
+
+          <div class="header-actions">
+            <span id="userBadge" class="user-pill" title="Estado de sincronización">Modo local</span>
+            <button
+              type="button"
+              id="btnToggleTheme"
+              class="btn-secondary btn-theme"
+              aria-pressed="false"
+              title="Cambiar a modo oscuro"
+            ></button>
+            <button type="button" id="btnOpenCategories" class="btn-secondary">Categorías</button>
+            <button type="button" id="btnOpenBackup" class="btn-secondary">Respaldo / CSV</button>
+            <button type="button" id="btnLogout" class="btn-secondary" hidden>Salir</button>
+          </div>
+        </div>
+      </header>
+
+      <main class="container app-main">
+        <div class="app-grid">
+          <!-- Columna izquierda: Registro rápido -->
+          <aside class="entry-column">
+            <section class="card entry-card" aria-labelledby="entryHeading">
+              <div class="card-head">
+                <h2 id="entryHeading" class="card-title">Nuevo movimiento</h2>
+                <span class="badge-cop">COP</span>
+              </div>
+
+              <form id="txForm" novalidate>
+                <div class="segmented-control" role="group" aria-label="Tipo de movimiento">
+                  <button type="button" class="seg-btn is-active is-expense" data-tx-type="expense" aria-pressed="true">
+                    Gasto
+                  </button>
+                  <button type="button" class="seg-btn" data-tx-type="income" aria-pressed="false">
+                    Ingreso
+                  </button>
+                </div>
+
+                <div class="field-group">
+                  <label for="txAmount" class="field-label">¿Cuánto fue?</label>
+                  <div class="amount-box">
+                    <span class="currency-prefix" aria-hidden="true">$</span>
+                    <input
+                      id="txAmount"
+                      name="amount"
+                      type="text"
+                      inputmode="numeric"
+                      autocomplete="off"
+                      placeholder="0"
+                      aria-describedby="amountHint"
+                      required
+                    />
+                  </div>
+                  <p id="amountHint" class="sr-only">Escribe el valor en pesos colombianos</p>
+                  <div class="quick-chips" aria-label="Sumar monto rápido">
+                    <button type="button" class="chip-btn" data-add-amount="5000">+5k</button>
+                    <button type="button" class="chip-btn" data-add-amount="10000">+10k</button>
+                    <button type="button" class="chip-btn" data-add-amount="20000">+20k</button>
+                    <button type="button" class="chip-btn" data-add-amount="50000">+50k</button>
+                    <button type="button" class="chip-btn" data-add-amount="100000">+100k</button>
+                    <button type="button" id="btnClearAmount" class="chip-btn chip-clear">Limpiar</button>
+                  </div>
+                </div>
+
+                <div class="field-group">
+                  <div class="field-label-row">
+                    <span class="field-label">Categoría</span>
+                    <button type="button" id="btnQuickNewCat" class="text-link">+ Crear categoría</button>
+                  </div>
+                  <div id="txCategoryGrid" class="category-grid" role="radiogroup" aria-label="Categoría"></div>
+                </div>
+
+                <div class="field-group">
+                  <label for="txNote" class="field-label">Descripción <span class="label-optional">(opcional)</span></label>
+                  <input
+                    id="txNote"
+                    name="note"
+                    type="text"
+                    maxlength="140"
+                    placeholder="Ej. Almuerzo, mercado, quincena..."
+                    class="text-input"
+                  />
+                </div>
+
+                <div class="field-group">
+                  <label for="txDate" class="field-label">Fecha</label>
+                  <div class="date-row">
+                    <input id="txDate" name="date" type="date" class="text-input" required />
+                    <button type="button" class="chip-btn" data-quick-date="today">Hoy</button>
+                    <button type="button" class="chip-btn" data-quick-date="yesterday">Ayer</button>
+                  </div>
+                </div>
+
+                <p id="txFormError" class="form-error" role="alert" hidden></p>
+
+                <button type="submit" id="txSubmitBtn" class="btn-primary is-expense">
+                  Registrar gasto
+                </button>
+              </form>
+            </section>
+          </aside>
+
+          <!-- Columna derecha: Resumen, desglose y movimientos -->
+          <section class="dashboard-column">
+            <!-- Banner opcional para importar datos locales a la nube -->
+            <section id="localImportBanner" class="card sync-banner" hidden>
+              <div>
+                <p class="sync-banner-title">Tienes movimientos guardados en este navegador</p>
+                <p id="localImportDesc" class="sync-banner-desc"></p>
+              </div>
+              <div class="sync-banner-actions">
+                <button type="button" id="btnImportLocalToCloud" class="btn-demo">Subir a mi cuenta</button>
+                <button type="button" id="btnDismissLocalImport" class="btn-secondary">Omitir</button>
+              </div>
+            </section>
+
+            <!-- Tarjeta Hero de Balance -->
+            <section class="card hero-card" aria-labelledby="summaryHeading">
+              <div class="hero-top">
+                <div>
+                  <p id="summaryHeading" class="hero-eyebrow">Disponible en Diciembre 2026</p>
+                  <p id="summaryBalance" class="hero-balance">$ 0</p>
+                </div>
+                <span id="summaryStatusPill" class="status-pill">Sin movimientos aún</span>
+              </div>
+              <p id="summaryMessage" class="hero-message">
+                Empieza registrando tu último gasto o ingreso; tomará menos de 5 segundos.
+              </p>
+
+              <div class="stat-grid">
+                <div class="stat-box stat-income">
+                  <div class="stat-label-row">
+                    <span class="stat-dot dot-income"></span>
+                    <span class="stat-label">Recibido</span>
+                  </div>
+                  <p id="summaryIncome" class="stat-value">$ 0</p>
+                  <p id="summaryIncomeCount" class="stat-count">0 ingresos</p>
+                </div>
+
+                <div class="stat-box stat-expense">
+                  <div class="stat-label-row">
+                    <span class="stat-dot dot-expense"></span>
+                    <span class="stat-label">Gastado</span>
+                  </div>
+                  <p id="summaryExpense" class="stat-value">$ 0</p>
+                  <p id="summaryExpenseCount" class="stat-count">0 gastos</p>
+                </div>
+              </div>
+
+              <div class="ratio-wrap" aria-label="Porcentaje de ingresos gastado">
+                <div class="ratio-meta">
+                  <span>Uso de tus ingresos</span>
+                  <span id="summaryRatioLabel">0%</span>
+                </div>
+                <div class="ratio-track">
+                  <div id="summaryRatioBar" class="ratio-fill" style="width: 0%"></div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Tarjeta de Desglose por Categoría -->
+            <section class="card breakdown-card" aria-labelledby="breakdownHeading">
+              <div class="card-head">
+                <div>
+                  <h2 id="breakdownHeading" class="card-title">¿En qué se va tu plata?</h2>
+                  <p class="card-subtitle">Toca una categoría para filtrar tus movimientos</p>
+                </div>
+                <div class="mini-segmented" role="group" aria-label="Ver desglose por tipo">
+                  <button type="button" class="mini-seg-btn is-active" data-breakdown-type="expense" aria-pressed="true">Gastos</button>
+                  <button type="button" class="mini-seg-btn" data-breakdown-type="income" aria-pressed="false">Ingresos</button>
+                </div>
+              </div>
+              <div id="breakdownList" class="breakdown-list"></div>
+            </section>
+
+            <!-- Tarjeta de Historial de Movimientos -->
+            <section class="card history-card" aria-labelledby="historyHeading">
+              <div class="card-head history-head">
+                <div>
+                  <h2 id="historyHeading" class="card-title">Movimientos</h2>
+                  <p id="historyCountLabel" class="card-subtitle">0 registros</p>
+                </div>
+                <div id="activeFilterBadge" class="active-filter-badge" hidden>
+                  <span id="activeFilterText"></span>
+                  <button type="button" id="btnClearCategoryFilter" class="badge-clear" aria-label="Quitar filtro de categoría">✕</button>
+                </div>
+              </div>
+
+              <div class="filter-bar">
+                <div class="search-wrap">
+                  <svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8"></circle>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                  </svg>
+                  <input id="filterSearch" type="search" placeholder="Buscar por nota, categoría o valor..." class="search-input" />
+                </div>
+
+                <div class="filter-pills" role="group" aria-label="Filtrar por tipo">
+                  <button type="button" class="filter-pill is-active" data-filter-type="all" aria-pressed="true">Todos</button>
+                  <button type="button" class="filter-pill" data-filter-type="expense" aria-pressed="false">Gastos</button>
+                  <button type="button" class="filter-pill" data-filter-type="income" aria-pressed="false">Ingresos</button>
+                </div>
+
+                <select id="filterCategory" class="select-input" aria-label="Filtrar por categoría">
+                  <option value="all">Todas las categorías</option>
+                </select>
+              </div>
+
+              <div id="transactionsList" class="transactions-list"></div>
+            </section>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <!-- Modal: Editar movimiento -->
+    <div id="editModal" class="modal-backdrop" hidden>
+      <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
+        <div class="modal-head">
+          <h3 id="editModalTitle" class="modal-title">Editar movimiento</h3>
+          <button type="button" class="icon-btn" data-close-modal="editModal" aria-label="Cerrar">✕</button>
+        </div>
+        <form id="editForm" novalidate>
+          <input type="hidden" id="editTxId" />
+          <div class="segmented-control" role="group" aria-label="Tipo de movimiento">
+            <button type="button" class="seg-btn is-expense" data-edit-type="expense">Gasto</button>
+            <button type="button" class="seg-btn" data-edit-type="income">Ingreso</button>
+          </div>
+
+          <div class="field-group">
+            <label for="editAmount" class="field-label">Monto (COP)</label>
+            <div class="amount-box">
+              <span class="currency-prefix" aria-hidden="true">$</span>
+              <input id="editAmount" type="text" inputmode="numeric" autocomplete="off" required />
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="editCategory" class="field-label">Categoría</label>
+            <select id="editCategory" class="text-input"></select>
+          </div>
+
+          <div class="field-group">
+            <label for="editNote" class="field-label">Descripción</label>
+            <input id="editNote" type="text" maxlength="140" class="text-input" placeholder="Opcional" />
+          </div>
+
+          <div class="field-group">
+            <label for="editDate" class="field-label">Fecha</label>
+            <input id="editDate" type="date" class="text-input" required />
+          </div>
+
+          <p id="editFormError" class="form-error" role="alert" hidden></p>
+
+          <div class="modal-actions">
+            <button type="button" class="btn-secondary" data-close-modal="editModal">Cancelar</button>
+            <button type="submit" class="btn-primary">Guardar cambios</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Modal: Gestionar categorías -->
+    <div id="categoriesModal" class="modal-backdrop" hidden>
+      <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="categoriesModalTitle">
+        <div class="modal-head">
+          <h3 id="categoriesModalTitle" class="modal-title">Tus categorías</h3>
+          <button type="button" class="icon-btn" data-close-modal="categoriesModal" aria-label="Cerrar">✕</button>
+        </div>
+
+        <form id="newCategoryForm" class="new-cat-form" novalidate>
+          <div class="segmented-control" role="group" aria-label="Tipo de categoría">
+            <button type="button" class="seg-btn is-active is-expense" data-cat-type="expense">Para gastos</button>
+            <button type="button" class="seg-btn" data-cat-type="income">Para ingresos</button>
+          </div>
+          <div class="field-group">
+            <label for="newCatName" class="field-label">Nombre de la categoría</label>
+            <input id="newCatName" type="text" maxlength="36" placeholder="Ej. Mascotas, Gimnasio, Propinas..." class="text-input" required />
+          </div>
+          <div class="field-group">
+            <span class="field-label">Color</span>
+            <div id="colorSwatches" class="swatch-row" role="radiogroup" aria-label="Color de la categoría"></div>
+          </div>
+          <p id="catFormError" class="form-error" role="alert" hidden></p>
+          <button type="submit" class="btn-primary">Agregar categoría</button>
+        </form>
+
+        <div class="custom-cat-section">
+          <h4 class="section-mini-title">Categorías personalizadas</h4>
+          <div id="customCategoriesList" class="custom-cat-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Respaldo y CSV -->
+    <div id="backupModal" class="modal-backdrop" hidden>
+      <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="backupModalTitle">
+        <div class="modal-head">
+          <h3 id="backupModalTitle" class="modal-title">Respaldo y Exportación</h3>
+          <button type="button" class="icon-btn" data-close-modal="backupModal" aria-label="Cerrar">✕</button>
+        </div>
+        <p id="backupIntroText" class="modal-intro">
+          Tus datos se guardan automáticamente. Desde aquí puedes descargarlos para Excel o guardar una copia segura.
+        </p>
+
+        <div class="backup-actions">
+          <button type="button" id="btnExportCSV" class="backup-btn">
+            <strong>Descargar Excel / CSV</strong>
+            <span>Exporta todos tus movimientos en una hoja de cálculo.</span>
+          </button>
+
+          <button type="button" id="btnDownloadBackup" class="backup-btn">
+            <strong>Guardar copia de respaldo (.json)</strong>
+            <span>Guarda tus movimientos y categorías personalizadas en un archivo.</span>
+          </button>
+
+          <label class="backup-btn backup-upload" for="inputRestoreBackup">
+            <strong>Restaurar copia de respaldo (.json)</strong>
+            <span>Carga un respaldo guardado anteriormente.</span>
+            <input id="inputRestoreBackup" type="file" accept=".json,application/json" hidden />
+          </label>
+        </div>
+
+        <div class="danger-zone">
+          <p class="danger-title">Zona de reinicio</p>
+          <button type="button" id="btnResetAll" class="btn-danger">Borrar todos los datos</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast de confirmación con Deshacer -->
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+      <span id="toastMessage"></span>
+      <button type="button" id="toastUndoBtn" class="toast-undo" hidden>Deshacer</button>
+    </div>
+  </body>
+</html>
