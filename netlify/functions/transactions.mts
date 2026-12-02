@@ -5,10 +5,12 @@ import {
   DEFAULT_CATEGORIES,
   isValidDateISO,
   jsonResponse,
+  normalizeStatus,
   readJsonBody,
   sanitizeId,
   toIsoString,
   validatePositiveInt,
+  type TransactionRecord,
   type TxType,
 } from '../lib/domain.mts';
 
@@ -28,6 +30,26 @@ async function isCategoryAllowed(
     LIMIT 1
   `;
   return rows.length > 0;
+}
+
+function mapTransactionRow(row: Record<string, unknown>): TransactionRecord {
+  const tx: TransactionRecord = {
+    id: String(row.id),
+    type: row.type === 'income' ? 'income' : 'expense',
+    amount: Number(row.amount),
+    categoryId: String(row.category_id),
+    note: typeof row.note === 'string' ? row.note : '',
+    date: String(row.tx_date),
+    status: normalizeStatus(row.status),
+    createdAt: toIsoString(row.created_at),
+  };
+  if (typeof row.template_id === 'string' && row.template_id) {
+    tx.templateId = row.template_id;
+  }
+  if (row.updated_at) {
+    tx.updatedAt = toIsoString(row.updated_at);
+  }
+  return tx;
 }
 
 export default async (req: Request, context: Context) => {
@@ -67,41 +89,62 @@ export default async (req: Request, context: Context) => {
     }
 
     const note = typeof body.note === 'string' ? body.note.trim().slice(0, 140) : '';
+    const status = normalizeStatus(body.status);
+    const templateId =
+      typeof body.templateId === 'string' && body.templateId.trim()
+        ? sanitizeId(body.templateId, 'rec')
+        : null;
     const id = sanitizeId(body.id, 'tx');
     const createdAt = body.createdAt ? toIsoString(body.createdAt) : new Date().toISOString();
 
     const rows = await db.sql`
-      INSERT INTO transactions (id, user_id, type, amount, category_id, note, tx_date, created_at)
-      VALUES (${id}, ${user.id}, ${type}, ${amount}, ${categoryId}, ${note}, ${body.date}, ${createdAt})
+      INSERT INTO transactions (id, user_id, type, amount, category_id, note, tx_date, status, template_id, created_at)
+      VALUES (${id}, ${user.id}, ${type}, ${amount}, ${categoryId}, ${note}, ${body.date}, ${status}, ${templateId}, ${createdAt})
       ON CONFLICT (user_id, id) DO UPDATE
       SET type = EXCLUDED.type,
           amount = EXCLUDED.amount,
           category_id = EXCLUDED.category_id,
           note = EXCLUDED.note,
-          tx_date = EXCLUDED.tx_date
-      RETURNING id, type, amount, category_id, note, tx_date, created_at, updated_at
+          tx_date = EXCLUDED.tx_date,
+          status = EXCLUDED.status,
+          template_id = EXCLUDED.template_id
+      RETURNING id, type, amount, category_id, note, tx_date, status, template_id, created_at, updated_at
     `;
 
-    const row = rows[0] as Record<string, unknown>;
-    return jsonResponse(
-      {
-        transaction: {
-          id: String(row.id),
-          type: row.type === 'income' ? 'income' : 'expense',
-          amount: Number(row.amount),
-          categoryId: String(row.category_id),
-          note: typeof row.note === 'string' ? row.note : '',
-          date: String(row.tx_date),
-          createdAt: toIsoString(row.created_at),
-        },
-      },
-      201
-    );
+    return jsonResponse({ transaction: mapTransactionRow(rows[0] as Record<string, unknown>) }, 201);
   }
 
   const id = context.params?.id;
   if (!id) {
     return jsonResponse({ error: 'Falta el identificador del movimiento.' }, 400);
+  }
+
+  if (req.method === 'PATCH') {
+    let body: Record<string, unknown>;
+    try {
+      body = await readJsonBody(req);
+    } catch (err) {
+      return jsonResponse({ error: (err as Error).message }, 400);
+    }
+
+    if (body.status !== 'executed' && body.status !== 'pending') {
+      return jsonResponse({ error: 'Estado inválido.' }, 400);
+    }
+
+    const updatedAt = new Date().toISOString();
+    const rows = await db.sql`
+      UPDATE transactions
+      SET status = ${body.status},
+          updated_at = ${updatedAt}
+      WHERE user_id = ${user.id} AND id = ${id}
+      RETURNING id, type, amount, category_id, note, tx_date, status, template_id, created_at, updated_at
+    `;
+
+    if (rows.length === 0) {
+      return jsonResponse({ error: 'No se encontró el movimiento.' }, 404);
+    }
+
+    return jsonResponse({ transaction: mapTransactionRow(rows[0] as Record<string, unknown>) });
   }
 
   if (req.method === 'PUT') {
@@ -133,6 +176,7 @@ export default async (req: Request, context: Context) => {
     }
 
     const note = typeof body.note === 'string' ? body.note.trim().slice(0, 140) : '';
+    const status = normalizeStatus(body.status);
     const updatedAt = new Date().toISOString();
 
     const rows = await db.sql`
@@ -142,28 +186,17 @@ export default async (req: Request, context: Context) => {
           category_id = ${categoryId},
           note = ${note},
           tx_date = ${body.date},
+          status = ${status},
           updated_at = ${updatedAt}
       WHERE user_id = ${user.id} AND id = ${id}
-      RETURNING id, type, amount, category_id, note, tx_date, created_at, updated_at
+      RETURNING id, type, amount, category_id, note, tx_date, status, template_id, created_at, updated_at
     `;
 
     if (rows.length === 0) {
       return jsonResponse({ error: 'No se encontró el movimiento a editar.' }, 404);
     }
 
-    const row = rows[0] as Record<string, unknown>;
-    return jsonResponse({
-      transaction: {
-        id: String(row.id),
-        type: row.type === 'income' ? 'income' : 'expense',
-        amount: Number(row.amount),
-        categoryId: String(row.category_id),
-        note: typeof row.note === 'string' ? row.note : '',
-        date: String(row.tx_date),
-        createdAt: toIsoString(row.created_at),
-        updatedAt: toIsoString(row.updated_at),
-      },
-    });
+    return jsonResponse({ transaction: mapTransactionRow(rows[0] as Record<string, unknown>) });
   }
 
   if (req.method === 'DELETE') {
@@ -185,5 +218,5 @@ export default async (req: Request, context: Context) => {
 
 export const config: Config = {
   path: ['/api/transactions', '/api/transactions/:id'],
-  method: ['POST', 'PUT', 'DELETE'],
+  method: ['POST', 'PUT', 'PATCH', 'DELETE'],
 };

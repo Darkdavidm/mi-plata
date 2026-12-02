@@ -111,10 +111,13 @@ import {
     breakdownType: 'expense',
     filterType: 'all',
     filterCategoryId: 'all',
+    filterStatus: 'all',
     filterSearch: '',
     editType: 'expense',
+    editStatus: 'executed',
     newCatType: 'expense',
     newCatColor: COLOR_SWATCHES[0],
+    recType: 'expense',
     toastTimer: null,
     undoAction: null,
     busy: false,
@@ -165,6 +168,7 @@ import {
     btnNextMonth: document.getElementById('btnNextMonth'),
     btnToggleAllMonths: document.getElementById('btnToggleAllMonths'),
     btnToggleTheme: document.getElementById('btnToggleTheme'),
+    btnOpenRecurring: document.getElementById('btnOpenRecurring'),
     btnOpenCategories: document.getElementById('btnOpenCategories'),
     btnOpenBackup: document.getElementById('btnOpenBackup'),
 
@@ -175,6 +179,7 @@ import {
     btnQuickNewCat: document.getElementById('btnQuickNewCat'),
     txNote: document.getElementById('txNote'),
     txDate: document.getElementById('txDate'),
+    txPending: document.getElementById('txPending'),
     txFormError: document.getElementById('txFormError'),
     txSubmitBtn: document.getElementById('txSubmitBtn'),
 
@@ -188,15 +193,33 @@ import {
     summaryExpenseCount: document.getElementById('summaryExpenseCount'),
     summaryRatioLabel: document.getElementById('summaryRatioLabel'),
     summaryRatioBar: document.getElementById('summaryRatioBar'),
+    projectedStrip: document.getElementById('projectedStrip'),
+    summaryProjectedBalance: document.getElementById('summaryProjectedBalance'),
+    summaryPendingExpense: document.getElementById('summaryPendingExpense'),
+    summaryPendingIncome: document.getElementById('summaryPendingIncome'),
 
     breakdownList: document.getElementById('breakdownList'),
     historyCountLabel: document.getElementById('historyCountLabel'),
+    btnQuickGenerateRecurring: document.getElementById('btnQuickGenerateRecurring'),
     activeFilterBadge: document.getElementById('activeFilterBadge'),
     activeFilterText: document.getElementById('activeFilterText'),
     btnClearCategoryFilter: document.getElementById('btnClearCategoryFilter'),
     filterSearch: document.getElementById('filterSearch'),
     filterCategory: document.getElementById('filterCategory'),
+    pendingCountBadge: document.getElementById('pendingCountBadge'),
     transactionsList: document.getElementById('transactionsList'),
+
+    recurringModal: document.getElementById('recurringModal'),
+    recurringForm: document.getElementById('recurringForm'),
+    recNote: document.getElementById('recNote'),
+    recAmount: document.getElementById('recAmount'),
+    recDay: document.getElementById('recDay'),
+    recCategory: document.getElementById('recCategory'),
+    recFormError: document.getElementById('recFormError'),
+    recSubmitBtn: document.getElementById('recSubmitBtn'),
+    recurringTotals: document.getElementById('recurringTotals'),
+    recurringList: document.getElementById('recurringList'),
+    btnGenerateRecurringMonth: document.getElementById('btnGenerateRecurringMonth'),
 
     editModal: document.getElementById('editModal'),
     editForm: document.getElementById('editForm'),
@@ -466,7 +489,7 @@ import {
       ui.selectedMonth === 'all' ? 'total acumulado' : Core.formatMonthLabel(ui.selectedMonth);
 
     el.summaryHeading.textContent =
-      ui.selectedMonth === 'all' ? 'Disponible total' : `Disponible en ${periodName}`;
+      ui.selectedMonth === 'all' ? 'Saldo real total' : `Saldo real hoy (${periodName})`;
 
     el.summaryBalance.textContent = Core.formatCOP(summary.balance);
     el.summaryBalance.classList.toggle('is-positive', summary.balance > 0);
@@ -474,19 +497,46 @@ import {
 
     el.summaryIncome.textContent = Core.formatCOP(summary.totalIncome);
     el.summaryIncomeCount.textContent =
-      summary.incomeCount === 1 ? '1 ingreso' : `${summary.incomeCount} ingresos`;
+      summary.incomeCount === 1 ? '1 ingreso ejecutado' : `${summary.incomeCount} ingresos ejecutados`;
 
     el.summaryExpense.textContent = Core.formatCOP(summary.totalExpense);
     el.summaryExpenseCount.textContent =
-      summary.expenseCount === 1 ? '1 gasto' : `${summary.expenseCount} gastos`;
+      summary.expenseCount === 1 ? '1 gasto ejecutado' : `${summary.expenseCount} gastos ejecutados`;
 
-    const totalMoves = summary.incomeCount + summary.expenseCount;
+    const hasPending = summary.pendingExpenseCount > 0 || summary.pendingIncomeCount > 0;
+    el.projectedStrip.hidden = !hasPending;
+    if (hasPending) {
+      el.summaryProjectedBalance.textContent = Core.formatCOP(summary.projectedBalance);
+      el.summaryProjectedBalance.classList.toggle('is-positive', summary.projectedBalance > 0);
+      el.summaryProjectedBalance.classList.toggle('is-negative', summary.projectedBalance < 0);
+
+      if (summary.pendingExpenseCount > 0) {
+        el.summaryPendingExpense.textContent = `Por pagar: ${Core.formatCOP(summary.pendingExpense)}`;
+        el.summaryPendingExpense.hidden = false;
+      } else {
+        el.summaryPendingExpense.hidden = true;
+      }
+
+      if (summary.pendingIncomeCount > 0) {
+        el.summaryPendingIncome.textContent = `Por recibir: ${Core.formatCOP(summary.pendingIncome)}`;
+        el.summaryPendingIncome.hidden = false;
+      } else {
+        el.summaryPendingIncome.hidden = true;
+      }
+    }
+
+    const totalExecuted = summary.incomeCount + summary.expenseCount;
+    const totalPending = summary.pendingIncomeCount + summary.pendingExpenseCount;
     el.summaryStatusPill.className = 'status-pill';
 
-    if (totalMoves === 0) {
+    if (totalExecuted === 0 && totalPending === 0) {
       el.summaryStatusPill.textContent = 'Sin movimientos aún';
       el.summaryMessage.textContent =
         'Empieza registrando tu último gasto o ingreso; tomará menos de 5 segundos.';
+    } else if (totalExecuted === 0 && totalPending > 0) {
+      el.summaryStatusPill.textContent = `${totalPending} pendiente${totalPending === 1 ? '' : 's'}`;
+      el.summaryStatusPill.classList.add('is-warn');
+      el.summaryMessage.textContent = `Tienes ${Core.formatCOP(summary.pendingExpense)} por pagar pendientes. Márcalos como ejecutados cuando los pagues.`;
     } else if (summary.totalIncome === 0 && summary.totalExpense > 0) {
       el.summaryStatusPill.textContent = 'Faltan ingresos por registrar';
       el.summaryStatusPill.classList.add('is-warn');
@@ -496,6 +546,14 @@ import {
       el.summaryStatusPill.textContent = 'Gastos por encima del ingreso';
       el.summaryStatusPill.classList.add('is-alert');
       el.summaryMessage.textContent = `Tus gastos superan lo recibido por ${Core.formatCOP(Math.abs(summary.balance))}. Revisa abajo en qué categoría se fue más.`;
+    } else if (summary.pendingExpense > 0 && summary.projectedBalance < 0) {
+      el.summaryStatusPill.textContent = 'Ojo con tus pendientes';
+      el.summaryStatusPill.classList.add('is-alert');
+      el.summaryMessage.textContent = `Hoy tienes ${Core.formatCOP(summary.balance)}, pero tus pendientes suman ${Core.formatCOP(summary.pendingExpense)} y quedarías en ${Core.formatCOP(summary.projectedBalance)}.`;
+    } else if (summary.pendingExpense > 0) {
+      el.summaryStatusPill.textContent = 'Proyectado bajo control';
+      el.summaryStatusPill.classList.add('is-good');
+      el.summaryMessage.textContent = `Hoy tienes ${Core.formatCOP(summary.balance)}, y tras pagar ${Core.formatCOP(summary.pendingExpense)} pendientes te quedan ${Core.formatCOP(summary.projectedBalance)} libres.`;
     } else if (summary.spentRatio >= 85) {
       el.summaryStatusPill.textContent = 'Margen ajustado';
       el.summaryStatusPill.classList.add('is-warn');
@@ -603,12 +661,25 @@ import {
     }
   }
 
-  function renderFilterControls() {
+  function renderFilterControls(periodTxs = []) {
     document.querySelectorAll('[data-filter-type]').forEach((btn) => {
       const active = btn.dataset.filterType === ui.filterType;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', String(active));
     });
+
+    document.querySelectorAll('[data-filter-status]').forEach((btn) => {
+      const active = btn.dataset.filterStatus === ui.filterStatus;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+
+    const pendingTotal = periodTxs.filter((tx) => Core.normalizeStatus(tx.status) === 'pending').length;
+    el.pendingCountBadge.textContent = String(pendingTotal);
+    el.pendingCountBadge.hidden = pendingTotal === 0;
+
+    const hasRecurring = Array.isArray(ui.state.recurringTemplates) && ui.state.recurringTemplates.length > 0;
+    el.btnQuickGenerateRecurring.hidden = !hasRecurring || ui.selectedMonth === 'all';
 
     const previous = ui.filterCategoryId;
     el.filterCategory.replaceChildren();
@@ -675,6 +746,7 @@ import {
       monthKey: ui.selectedMonth,
       type: ui.filterType,
       categoryId: ui.filterCategoryId,
+      status: ui.filterStatus,
       search: ui.filterSearch,
       categories: ui.state.categories,
     });
@@ -740,8 +812,9 @@ import {
           icon: 'tag',
         };
 
+        const isPending = Core.normalizeStatus(tx.status) === 'pending';
         const row = document.createElement('div');
-        row.className = 'tx-row';
+        row.className = `tx-row${isPending ? ' is-pending' : ''}`;
 
         const left = document.createElement('div');
         left.className = 'tx-left';
@@ -793,9 +866,17 @@ import {
         delBtn.appendChild(createIconSvg('trash', 15));
         delBtn.addEventListener('click', () => handleDeleteTransaction(tx.id));
 
+        const statusBtn = document.createElement('button');
+        statusBtn.type = 'button';
+        statusBtn.className = `status-action-btn ${isPending ? 'is-pending' : 'is-executed'}`;
+        statusBtn.textContent = isPending ? 'Pendiente' : 'Ejecutado ✓';
+        statusBtn.title = isPending ? 'Marcar como ejecutado' : 'Volver a pendiente';
+        statusBtn.addEventListener('click', () => handleToggleStatus(tx));
+
         right.appendChild(amount);
         right.appendChild(editBtn);
         right.appendChild(delBtn);
+        right.appendChild(statusBtn);
 
         row.appendChild(left);
         row.appendChild(right);
@@ -818,7 +899,7 @@ import {
     renderPeriodHeader();
     renderEntryForm();
     renderSummary(periodTxs);
-    renderFilterControls();
+    renderFilterControls(periodTxs);
     renderBreakdown(periodTxs);
     renderTransactionsList();
   }
@@ -830,6 +911,7 @@ import {
       version: 1,
       categories: data.categories,
       transactions: data.transactions,
+      recurringTemplates: Array.isArray(data.recurringTemplates) ? data.recurringTemplates : [],
     };
   }
 
@@ -846,6 +928,55 @@ import {
       showScreen('auth');
       showFormError(el.authError, err.message);
     }
+  }
+
+  async function handleToggleStatus(tx) {
+    const prevStatus = Core.normalizeStatus(tx.status);
+    const nextStatus = prevStatus === 'pending' ? 'executed' : 'pending';
+    const label = nextStatus === 'executed' ? 'Marcado como ejecutado' : 'Movido a pendiente';
+
+    if (ui.mode === 'cloud') {
+      try {
+        const data = await apiRequest(`/api/transactions/${encodeURIComponent(tx.id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: nextStatus }),
+        });
+        ui.state = {
+          ...ui.state,
+          transactions: ui.state.transactions.map((t) => (t.id === tx.id ? data.transaction : t)),
+        };
+        renderAll();
+        showToast(label, async () => {
+          try {
+            const undoData = await apiRequest(`/api/transactions/${encodeURIComponent(tx.id)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ status: prevStatus }),
+            });
+            ui.state = {
+              ...ui.state,
+              transactions: ui.state.transactions.map((t) =>
+                t.id === tx.id ? undoData.transaction : t
+              ),
+            };
+            renderAll();
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
+      } catch (err) {
+        showToast(err.message);
+      }
+      return;
+    }
+
+    ui.state = Core.updateTransaction(ui.state, tx.id, { status: nextStatus }).state;
+    persistLocalIfNeeded();
+    renderAll();
+    showToast(label, () => {
+      ui.state = Core.updateTransaction(ui.state, tx.id, { status: prevStatus }).state;
+      persistLocalIfNeeded();
+      renderAll();
+    });
   }
 
   async function handleDeleteTransaction(txId) {
@@ -913,6 +1044,14 @@ import {
     });
   }
 
+  function updateEditStatusUI(status) {
+    ui.editStatus = Core.normalizeStatus(status);
+    document.querySelectorAll('[data-edit-status]').forEach((btn) => {
+      const active = btn.dataset.editStatus === ui.editStatus;
+      btn.classList.toggle('is-active', active);
+    });
+  }
+
   function openEditModal(tx) {
     showFormError(el.editFormError, '');
     el.editTxId.value = tx.id;
@@ -920,8 +1059,178 @@ import {
     el.editNote.value = tx.note || '';
     el.editDate.value = tx.date;
     updateEditTypeUI(tx.type);
+    updateEditStatusUI(tx.status);
     populateEditCategories(tx.type, tx.categoryId);
     openModal('editModal');
+  }
+
+  function populateRecurringCategories(type) {
+    el.recCategory.replaceChildren();
+    const cats = getCategoriesByType(type);
+    for (const cat of cats) {
+      const opt = document.createElement('option');
+      opt.value = cat.id;
+      opt.textContent = cat.name;
+      el.recCategory.appendChild(opt);
+    }
+  }
+
+  function renderRecurringModal() {
+    document.querySelectorAll('[data-rec-type]').forEach((btn) => {
+      const active = btn.dataset.recType === ui.recType;
+      btn.classList.toggle('is-active', active);
+      btn.classList.toggle('is-expense', active && ui.recType === 'expense');
+      btn.classList.toggle('is-income', active && ui.recType === 'income');
+    });
+
+    populateRecurringCategories(ui.recType);
+
+    const templates = Array.isArray(ui.state.recurringTemplates) ? ui.state.recurringTemplates : [];
+    const totalExp = templates
+      .filter((t) => t.type === 'expense')
+      .reduce((acc, t) => acc + t.amount, 0);
+    const totalInc = templates
+      .filter((t) => t.type === 'income')
+      .reduce((acc, t) => acc + t.amount, 0);
+
+    if (templates.length > 0) {
+      const parts = [];
+      if (totalExp > 0) parts.push(`Gastos: ${Core.formatCOP(totalExp)}`);
+      if (totalInc > 0) parts.push(`Ingresos: ${Core.formatCOP(totalInc)}`);
+      el.recurringTotals.textContent = parts.join(' · ');
+    } else {
+      el.recurringTotals.textContent = '';
+    }
+
+    const targetMonth =
+      ui.selectedMonth === 'all' ? Core.getMonthKey(Core.getTodayISO()) : ui.selectedMonth;
+    el.btnGenerateRecurringMonth.textContent = `Generar pendientes para ${Core.formatMonthLabel(targetMonth)}`;
+    el.btnGenerateRecurringMonth.hidden = templates.length === 0;
+
+    el.recurringList.replaceChildren();
+    if (templates.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'card-subtitle';
+      empty.textContent =
+        'Todavía no has guardado fijos. Agrega tu arriendo, servicios, cuotas o salario.';
+      el.recurringList.appendChild(empty);
+      return;
+    }
+
+    const catMap = new Map(ui.state.categories.map((c) => [c.id, c]));
+    for (const tpl of templates) {
+      const cat = catMap.get(tpl.categoryId) || { name: 'Sin categoría', color: '#64748B', icon: 'tag' };
+      const row = document.createElement('div');
+      row.className = 'recurring-row';
+
+      const left = document.createElement('div');
+      left.className = 'tx-left';
+
+      const badge = document.createElement('span');
+      badge.className = 'cat-icon-badge';
+      badge.style.backgroundColor = cat.color;
+      badge.appendChild(createIconSvg(cat.icon, 14));
+
+      const info = document.createElement('div');
+      info.className = 'recurring-info';
+
+      const title = document.createElement('p');
+      title.className = 'recurring-title';
+      title.textContent = tpl.note;
+
+      const meta = document.createElement('p');
+      meta.className = 'recurring-meta';
+      meta.textContent = `Día ${tpl.dayOfMonth} · ${cat.name}`;
+
+      info.appendChild(title);
+      info.appendChild(meta);
+      left.appendChild(badge);
+      left.appendChild(info);
+
+      const right = document.createElement('div');
+      right.className = 'recurring-right';
+
+      const amount = document.createElement('span');
+      amount.className = `tx-amount ${tpl.type === 'income' ? 'is-income' : 'is-expense'}`;
+      amount.textContent = Core.formatCOP(tpl.type === 'income' ? tpl.amount : -tpl.amount, {
+        showSign: true,
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'icon-btn';
+      delBtn.title = 'Eliminar fijo';
+      delBtn.setAttribute('aria-label', `Eliminar ${tpl.note}`);
+      delBtn.appendChild(createIconSvg('trash', 15));
+      delBtn.addEventListener('click', async () => {
+        if (ui.mode === 'cloud') {
+          try {
+            await apiRequest(`/api/recurring/${encodeURIComponent(tpl.id)}`, { method: 'DELETE' });
+            ui.state = Core.deleteRecurringTemplate(ui.state, tpl.id);
+            renderRecurringModal();
+            renderAll();
+            showToast(`Fijo "${tpl.note}" eliminado`);
+          } catch (err) {
+            showFormError(el.recFormError, err.message);
+          }
+          return;
+        }
+
+        ui.state = Core.deleteRecurringTemplate(ui.state, tpl.id);
+        persistLocalIfNeeded();
+        renderRecurringModal();
+        renderAll();
+        showToast(`Fijo "${tpl.note}" eliminado`);
+      });
+
+      right.appendChild(amount);
+      right.appendChild(delBtn);
+
+      row.appendChild(left);
+      row.appendChild(right);
+      el.recurringList.appendChild(row);
+    }
+  }
+
+  async function handleGenerateRecurringMonth() {
+    const targetMonth =
+      ui.selectedMonth === 'all' ? Core.getMonthKey(Core.getTodayISO()) : ui.selectedMonth;
+    const monthLabel = Core.formatMonthLabel(targetMonth);
+
+    if (ui.mode === 'cloud') {
+      try {
+        const data = await apiRequest('/api/recurring-generate', {
+          method: 'POST',
+          body: JSON.stringify({ monthKey: targetMonth }),
+        });
+        await refreshCloudState();
+        closeModal('recurringModal');
+        renderAll();
+        if (data.created.length === 0) {
+          showToast(`Todos tus fijos ya estaban cargados en ${monthLabel}`);
+        } else {
+          showToast(`${data.created.length} pendientes generados para ${monthLabel}`);
+        }
+      } catch (err) {
+        showToast(err.message);
+      }
+      return;
+    }
+
+    try {
+      const res = Core.generateRecurringForMonth(ui.state, targetMonth);
+      ui.state = res.state;
+      persistLocalIfNeeded();
+      closeModal('recurringModal');
+      renderAll();
+      if (res.created.length === 0) {
+        showToast(`Todos tus fijos ya estaban cargados en ${monthLabel}`);
+      } else {
+        showToast(`${res.created.length} pendientes generados para ${monthLabel}`);
+      }
+    } catch (err) {
+      showToast(err.message);
+    }
   }
 
   function renderCategoriesModal() {
@@ -1089,6 +1398,7 @@ import {
     };
     bindAmountFormatting(el.txAmount);
     bindAmountFormatting(el.editAmount);
+    bindAmountFormatting(el.recAmount);
 
     // Theme toggles (main + auth)
     const toggleThemeHandler = () => {
@@ -1247,6 +1557,7 @@ import {
             mode: 'merge',
             categories: local.categories.filter((c) => !c.isDefault),
             transactions: local.transactions,
+            recurringTemplates: local.recurringTemplates || [],
           }),
         });
         await refreshCloudState();
@@ -1312,6 +1623,7 @@ import {
         categoryId: ui.entryCategoryId,
         note: el.txNote.value,
         date: el.txDate.value,
+        status: el.txPending && el.txPending.checked ? 'pending' : 'executed',
       };
 
       if (ui.mode === 'cloud') {
@@ -1336,10 +1648,11 @@ import {
           }
           el.txAmount.value = '';
           el.txNote.value = '';
+          if (el.txPending) el.txPending.checked = false;
           renderAll();
 
           showToast(
-            `${tx.type === 'expense' ? 'Gasto' : 'Ingreso'} de ${Core.formatCOP(tx.amount)} guardado`,
+            `${tx.type === 'expense' ? 'Gasto' : 'Ingreso'} de ${Core.formatCOP(tx.amount)} ${tx.status === 'pending' ? 'guardado como pendiente' : 'guardado'}`,
             async () => {
               try {
                 await apiRequest(`/api/transactions/${encodeURIComponent(tx.id)}`, { method: 'DELETE' });
@@ -1369,11 +1682,12 @@ import {
 
         el.txAmount.value = '';
         el.txNote.value = '';
+        if (el.txPending) el.txPending.checked = false;
         renderAll();
 
         const addedId = res.transaction.id;
         showToast(
-          `${res.transaction.type === 'expense' ? 'Gasto' : 'Ingreso'} de ${Core.formatCOP(res.transaction.amount)} guardado`,
+          `${res.transaction.type === 'expense' ? 'Gasto' : 'Ingreso'} de ${Core.formatCOP(res.transaction.amount)} ${res.transaction.status === 'pending' ? 'guardado como pendiente' : 'guardado'}`,
           () => {
             ui.state = Core.deleteTransaction(ui.state, addedId).state;
             persistLocalIfNeeded();
@@ -1430,6 +1744,15 @@ import {
       });
     });
 
+    document.querySelectorAll('[data-filter-status]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.filterStatus = btn.dataset.filterStatus;
+        renderAll();
+      });
+    });
+
+    el.btnQuickGenerateRecurring.addEventListener('click', handleGenerateRecurringMonth);
+
     el.filterCategory.addEventListener('change', () => {
       ui.filterCategoryId = el.filterCategory.value;
       renderAll();
@@ -1449,6 +1772,12 @@ import {
       });
     });
 
+    document.querySelectorAll('[data-edit-status]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        updateEditStatusUI(btn.dataset.editStatus);
+      });
+    });
+
     el.editForm.addEventListener('submit', async (event) => {
       event.preventDefault();
       showFormError(el.editFormError, '');
@@ -1460,6 +1789,7 @@ import {
         categoryId: el.editCategory.value,
         note: el.editNote.value,
         date: el.editDate.value,
+        status: ui.editStatus,
       };
 
       if (ui.mode === 'cloud') {
@@ -1493,6 +1823,80 @@ import {
         showFormError(el.editFormError, err.message);
       }
     });
+
+    // Recurring modal
+    el.btnOpenRecurring.addEventListener('click', () => {
+      showFormError(el.recFormError, '');
+      renderRecurringModal();
+      openModal('recurringModal');
+    });
+
+    document.querySelectorAll('[data-rec-type]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.recType = btn.dataset.recType;
+        showFormError(el.recFormError, '');
+        renderRecurringModal();
+      });
+    });
+
+    el.recurringForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      showFormError(el.recFormError, '');
+
+      const payload = {
+        type: ui.recType,
+        amount: Core.parseCOPInput(el.recAmount.value),
+        categoryId: el.recCategory.value,
+        note: el.recNote.value,
+        dayOfMonth: Number(el.recDay.value || 1),
+      };
+
+      if (ui.mode === 'cloud') {
+        try {
+          Core.addRecurringTemplate(ui.state, payload);
+        } catch (err) {
+          showFormError(el.recFormError, err.message);
+          return;
+        }
+
+        el.recSubmitBtn.disabled = true;
+        try {
+          const data = await apiRequest('/api/recurring', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+          ui.state = {
+            ...ui.state,
+            recurringTemplates: [...(ui.state.recurringTemplates || []), data.template],
+          };
+          el.recNote.value = '';
+          el.recAmount.value = '';
+          renderRecurringModal();
+          renderAll();
+          showToast(`Fijo "${data.template.note}" guardado`);
+        } catch (err) {
+          showFormError(el.recFormError, err.message);
+        } finally {
+          el.recSubmitBtn.disabled = false;
+        }
+        return;
+      }
+
+      try {
+        const res = Core.addRecurringTemplate(ui.state, payload);
+        ui.state = res.state;
+        persistLocalIfNeeded();
+        el.recNote.value = '';
+        el.recAmount.value = '';
+        renderRecurringModal();
+        renderAll();
+        showToast(`Fijo "${res.template.note}" guardado`);
+      } catch (err) {
+        showFormError(el.recFormError, err.message);
+      }
+    });
+
+    el.btnGenerateRecurringMonth.addEventListener('click', handleGenerateRecurringMonth);
 
     // Categories modal
     const openCategories = (preferredType) => {
@@ -1594,6 +1998,7 @@ import {
               mode: 'replace',
               categories: restored.categories.filter((c) => !c.isDefault),
               transactions: restored.transactions,
+              recurringTemplates: restored.recurringTemplates || [],
             }),
           });
           await refreshCloudState();

@@ -1481,4 +1481,238 @@ body,
   gap: 8px;
 }
 
+/* Pending vs Executed & Recurring */
+.pending-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 14px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--border-strong);
+  background: var(--bg);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pending-toggle input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--warning);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.projected-strip {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.projected-label {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.projected-value {
+  font-size: 1.15rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.projected-value.is-positive {
+  color: var(--income);
+}
+
+.projected-value.is-negative {
+  color: var(--expense);
+}
+
+.projected-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pending-pill {
+  font-size: 0.78rem;
+  font-weight: 650;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pending-pill.is-expense-pill {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.pending-pill.is-income-pill {
+  background: var(--income-soft);
+  color: var(--income);
+}
+
+.history-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btn-compact {
+  padding: 6px 11px;
+  font-size: 0.8rem;
+}
+
+.status-filter-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  background: var(--surface-subtle);
+  padding: 3px;
+  border-radius: 10px;
+  margin-bottom: 14px;
+}
+
+.count-chip {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 0.73rem;
+  font-weight: 750;
+}
+
+.tx-row.is-pending {
+  border-left: 3px solid var(--warning);
+  background: var(--warning-soft);
+}
+
+.tx-row.is-pending .tx-icon {
+  opacity: 0.88;
+}
+
+.status-action-btn {
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.status-action-btn.is-pending {
+  border-color: var(--warning);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.status-action-btn.is-pending:hover {
+  background: var(--income-soft);
+  border-color: var(--income);
+  color: var(--income);
+}
+
+.status-action-btn.is-executed {
+  border-color: rgba(5, 150, 105, 0.25);
+  background: var(--income-soft);
+  color: var(--income);
+}
+
+.status-action-btn.is-executed:hover {
+  border-color: var(--warning);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+@media (max-width: 560px) {
+  .tx-row {
+    flex-wrap: wrap;
+  }
+
+  .tx-right {
+    width: 100%;
+    justify-content: flex-end;
+    padding-top: 4px;
+    border-top: 1px dashed var(--border);
+  }
+}
+
+.recurring-form-row {
+  display: grid;
+  grid-template-columns: 1fr 110px;
+  gap: 10px;
+}
+
+.amount-box-compact {
+  padding: 6px 10px;
+}
+
+.amount-box-compact .currency-prefix,
+.amount-box-compact input {
+  font-size: 1.05rem;
+}
+
+.recurring-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.recurring-info {
+  min-width: 0;
+}
+
+.recurring-title {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recurring-meta {
+  margin: 2px 0 0;
+  font-size: 0.77rem;
+  color: var(--muted);
+}
+
+.recurring-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.recurring-generate-btn {
+  width: 100%;
+  margin-top: 12px;
+  padding: 10px 14px;
+}
+
+:root[data-theme='dark'] .tx-row.is-pending {
+  background: rgba(251, 191, 36, 0.08);
+}
+
+
 

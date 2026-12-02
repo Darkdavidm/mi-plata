@@ -215,6 +215,7 @@
               aria-pressed="false"
               title="Cambiar a modo oscuro"
             ></button>
+            <button type="button" id="btnOpenRecurring" class="btn-secondary">Fijos</button>
             <button type="button" id="btnOpenCategories" class="btn-secondary">Categorías</button>
             <button type="button" id="btnOpenBackup" class="btn-secondary">Respaldo / CSV</button>
             <button type="button" id="btnLogout" class="btn-secondary" hidden>Salir</button>
@@ -297,6 +298,11 @@
                   </div>
                 </div>
 
+                <label class="pending-toggle" for="txPending">
+                  <input id="txPending" type="checkbox" />
+                  <span>Dejar como pendiente (aún no ejecutado)</span>
+                </label>
+
                 <p id="txFormError" class="form-error" role="alert" hidden></p>
 
                 <button type="submit" id="txSubmitBtn" class="btn-primary is-expense">
@@ -362,6 +368,17 @@
                   <div id="summaryRatioBar" class="ratio-fill" style="width: 0%"></div>
                 </div>
               </div>
+
+              <div id="projectedStrip" class="projected-strip" hidden>
+                <div>
+                  <span class="projected-label">Libre proyectado (tras pendientes)</span>
+                  <strong id="summaryProjectedBalance" class="projected-value">$ 0</strong>
+                </div>
+                <div class="projected-badges">
+                  <span id="summaryPendingExpense" class="pending-pill is-expense-pill" hidden></span>
+                  <span id="summaryPendingIncome" class="pending-pill is-income-pill" hidden></span>
+                </div>
+              </div>
             </section>
 
             <!-- Tarjeta de Desglose por Categoría -->
@@ -386,9 +403,14 @@
                   <h2 id="historyHeading" class="card-title">Movimientos</h2>
                   <p id="historyCountLabel" class="card-subtitle">0 registros</p>
                 </div>
-                <div id="activeFilterBadge" class="active-filter-badge" hidden>
-                  <span id="activeFilterText"></span>
-                  <button type="button" id="btnClearCategoryFilter" class="badge-clear" aria-label="Quitar filtro de categoría">✕</button>
+                <div class="history-head-actions">
+                  <button type="button" id="btnQuickGenerateRecurring" class="btn-demo btn-compact" hidden>
+                    Cargar fijos
+                  </button>
+                  <div id="activeFilterBadge" class="active-filter-badge" hidden>
+                    <span id="activeFilterText"></span>
+                    <button type="button" id="btnClearCategoryFilter" class="badge-clear" aria-label="Quitar filtro de categoría">✕</button>
+                  </div>
                 </div>
               </div>
 
@@ -410,6 +432,18 @@
                 <select id="filterCategory" class="select-input" aria-label="Filtrar por categoría">
                   <option value="all">Todas las categorías</option>
                 </select>
+              </div>
+
+              <div class="status-filter-row" role="group" aria-label="Filtrar por estado">
+                <button type="button" class="filter-pill is-active" data-filter-status="all" aria-pressed="true">
+                  Todos los estados
+                </button>
+                <button type="button" class="filter-pill" data-filter-status="pending" aria-pressed="false">
+                  Pendientes <span id="pendingCountBadge" class="count-chip" hidden>0</span>
+                </button>
+                <button type="button" class="filter-pill" data-filter-status="executed" aria-pressed="false">
+                  Ejecutados
+                </button>
               </div>
 
               <div id="transactionsList" class="transactions-list"></div>
@@ -456,6 +490,14 @@
             <input id="editDate" type="date" class="text-input" required />
           </div>
 
+          <div class="field-group">
+            <span class="field-label">Estado</span>
+            <div class="segmented-control" role="group" aria-label="Estado del movimiento">
+              <button type="button" class="seg-btn is-active" data-edit-status="executed">Ejecutado</button>
+              <button type="button" class="seg-btn" data-edit-status="pending">Pendiente</button>
+            </div>
+          </div>
+
           <p id="editFormError" class="form-error" role="alert" hidden></p>
 
           <div class="modal-actions">
@@ -463,6 +505,64 @@
             <button type="submit" class="btn-primary">Guardar cambios</button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- Modal: Gestionar fijos del mes -->
+    <div id="recurringModal" class="modal-backdrop" hidden>
+      <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="recurringModalTitle">
+        <div class="modal-head">
+          <h3 id="recurringModalTitle" class="modal-title">Fijos del mes</h3>
+          <button type="button" class="icon-btn" data-close-modal="recurringModal" aria-label="Cerrar">✕</button>
+        </div>
+        <p class="modal-intro">
+          Configura tus deudas, servicios o ingresos fijos una sola vez y cárgalos cada mes como <strong>Pendientes</strong> con un clic.
+        </p>
+
+        <form id="recurringForm" class="new-cat-form" novalidate>
+          <div class="segmented-control" role="group" aria-label="Tipo de movimiento fijo">
+            <button type="button" class="seg-btn is-active is-expense" data-rec-type="expense">Gasto fijo</button>
+            <button type="button" class="seg-btn" data-rec-type="income">Ingreso fijo</button>
+          </div>
+
+          <div class="field-group">
+            <label for="recNote" class="field-label">Nombre / Descripción</label>
+            <input id="recNote" type="text" maxlength="100" placeholder="Ej. Arriendo, Internet, Cuota moto, Nómina" class="text-input" required />
+          </div>
+
+          <div class="recurring-form-row">
+            <div class="field-group">
+              <label for="recAmount" class="field-label">Monto (COP)</label>
+              <div class="amount-box amount-box-compact">
+                <span class="currency-prefix" aria-hidden="true">$</span>
+                <input id="recAmount" type="text" inputmode="numeric" autocomplete="off" placeholder="0" required />
+              </div>
+            </div>
+            <div class="field-group">
+              <label for="recDay" class="field-label">Día del mes</label>
+              <input id="recDay" type="number" min="1" max="31" value="1" class="text-input" required />
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="recCategory" class="field-label">Categoría</label>
+            <select id="recCategory" class="text-input"></select>
+          </div>
+
+          <p id="recFormError" class="form-error" role="alert" hidden></p>
+          <button type="submit" id="recSubmitBtn" class="btn-primary">Guardar fijo</button>
+        </form>
+
+        <div class="custom-cat-section">
+          <div class="field-label-row">
+            <h4 class="section-mini-title">Tus fijos guardados</h4>
+            <span id="recurringTotals" class="card-subtitle"></span>
+          </div>
+          <div id="recurringList" class="custom-cat-list"></div>
+          <button type="button" id="btnGenerateRecurringMonth" class="btn-demo recurring-generate-btn" hidden>
+            Generar pendientes para este mes
+          </button>
+        </div>
       </div>
     </div>
 

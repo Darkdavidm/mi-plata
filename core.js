@@ -183,11 +183,16 @@
     return categories.map((cat) => ({ ...cat }));
   }
 
+  function normalizeStatus(raw) {
+    return raw === 'pending' ? 'pending' : 'executed';
+  }
+
   function createInitialState() {
     return {
       version: 1,
       categories: cloneCategories(DEFAULT_CATEGORIES),
       transactions: [],
+      recurringTemplates: [],
     };
   }
 
@@ -221,8 +226,15 @@
     }
 
     const note = typeof input.note === 'string' ? input.note.trim().slice(0, 140) : '';
+    const status = normalizeStatus(input.status);
+    const templateId =
+      typeof input.templateId === 'string' && input.templateId.trim() ? input.templateId.trim() : null;
 
-    return { type, amount, categoryId: category.id, date, note };
+    const clean = { type, amount, categoryId: category.id, date, note, status };
+    if (templateId) {
+      clean.templateId = templateId;
+    }
+    return clean;
   }
 
   function addTransaction(state, input) {
@@ -251,6 +263,8 @@
       categoryId: patch.categoryId !== undefined ? patch.categoryId : existing.categoryId,
       date: patch.date !== undefined ? patch.date : existing.date,
       note: patch.note !== undefined ? patch.note : existing.note,
+      status: patch.status !== undefined ? patch.status : existing.status,
+      templateId: patch.templateId !== undefined ? patch.templateId : existing.templateId,
     };
     const clean = validateTransactionInput(state, merged);
     const updated = {
@@ -286,9 +300,114 @@
     if (state.transactions.some((t) => t.id === transaction.id)) {
       return state;
     }
+    const nextItem = {
+      ...transaction,
+      status: normalizeStatus(transaction.status),
+    };
     return {
       ...state,
-      transactions: [transaction, ...state.transactions],
+      transactions: [nextItem, ...state.transactions],
+    };
+  }
+
+  function addRecurringTemplate(state, input) {
+    if (!input || typeof input !== 'object') {
+      throw new Error('Datos del movimiento fijo inválidos.');
+    }
+    const type = input.type;
+    if (type !== 'income' && type !== 'expense') {
+      throw new Error('El tipo debe ser ingreso o gasto.');
+    }
+    const amount = typeof input.amount === 'number' ? Math.round(input.amount) : parseCOPInput(input.amount);
+    if (!Number.isInteger(amount) || amount <= 0) {
+      throw new Error('Ingresa un monto mayor a $ 0.');
+    }
+    const category = state.categories.find((c) => c.id === input.categoryId);
+    if (!category || category.type !== type) {
+      throw new Error('Selecciona una categoría válida.');
+    }
+    const note = typeof input.note === 'string' ? input.note.trim().replace(/\s+/g, ' ').slice(0, 100) : '';
+    if (!note) {
+      throw new Error('Escribe un nombre o descripción para este fijo.');
+    }
+    const rawDay = Number(input.dayOfMonth);
+    const dayOfMonth = Number.isInteger(rawDay) ? rawDay : Math.round(rawDay);
+    if (!Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > 31) {
+      throw new Error('El día del mes debe estar entre 1 y 31.');
+    }
+
+    const template = {
+      id: generateId('rec'),
+      type,
+      amount,
+      categoryId: category.id,
+      note,
+      dayOfMonth,
+      createdAt: new Date().toISOString(),
+    };
+
+    const existingList = Array.isArray(state.recurringTemplates) ? state.recurringTemplates : [];
+    return {
+      state: {
+        ...state,
+        recurringTemplates: [...existingList, template],
+      },
+      template,
+    };
+  }
+
+  function deleteRecurringTemplate(state, templateId) {
+    const existingList = Array.isArray(state.recurringTemplates) ? state.recurringTemplates : [];
+    return {
+      ...state,
+      recurringTemplates: existingList.filter((t) => t.id !== templateId),
+    };
+  }
+
+  function generateRecurringForMonth(state, monthKey) {
+    if (typeof monthKey !== 'string' || !/^\d{4}-\d{2}$/.test(monthKey)) {
+      throw new Error('Mes inválido.');
+    }
+    const [year, month] = monthKey.split('-').map(Number);
+    const templates = Array.isArray(state.recurringTemplates) ? state.recurringTemplates : [];
+
+    const existingTemplateIds = new Set(
+      state.transactions
+        .filter((tx) => getMonthKey(tx.date) === monthKey && tx.templateId)
+        .map((tx) => tx.templateId)
+    );
+
+    const created = [];
+    let skippedCount = 0;
+    const baseMs = Date.now();
+
+    for (let i = 0; i < templates.length; i += 1) {
+      const tpl = templates[i];
+      if (existingTemplateIds.has(tpl.id)) {
+        skippedCount += 1;
+        continue;
+      }
+      const tx = {
+        id: generateId('tx'),
+        type: tpl.type,
+        amount: tpl.amount,
+        categoryId: tpl.categoryId,
+        note: tpl.note,
+        date: clampDayInMonth(year, month, tpl.dayOfMonth),
+        status: 'pending',
+        templateId: tpl.id,
+        createdAt: new Date(baseMs + i).toISOString(),
+      };
+      created.push(tx);
+    }
+
+    return {
+      state: {
+        ...state,
+        transactions: [...created, ...state.transactions],
+      },
+      created,
+      skippedCount,
     };
   }
 
@@ -357,7 +476,7 @@
 
   function filterTransactions(
     transactions,
-    { monthKey = 'all', type = 'all', categoryId = 'all', search = '', categories = [] } = {}
+    { monthKey = 'all', type = 'all', categoryId = 'all', status = 'all', search = '', categories = [] } = {}
   ) {
     const query = typeof search === 'string' ? search.trim().toLowerCase() : '';
     const categoryMap = new Map(categories.map((c) => [c.id, c.name.toLowerCase()]));
@@ -371,6 +490,9 @@
           return false;
         }
         if (categoryId && categoryId !== 'all' && tx.categoryId !== categoryId) {
+          return false;
+        }
+        if (status && status !== 'all' && normalizeStatus(tx.status) !== status) {
           return false;
         }
         if (query) {
@@ -393,18 +515,36 @@
     let totalExpense = 0;
     let incomeCount = 0;
     let expenseCount = 0;
+    let pendingIncome = 0;
+    let pendingExpense = 0;
+    let pendingIncomeCount = 0;
+    let pendingExpenseCount = 0;
 
     for (const tx of transactions) {
-      if (tx.type === 'income') {
-        totalIncome += tx.amount;
-        incomeCount += 1;
-      } else if (tx.type === 'expense') {
-        totalExpense += tx.amount;
-        expenseCount += 1;
+      const status = normalizeStatus(tx.status);
+      if (status === 'pending') {
+        if (tx.type === 'income') {
+          pendingIncome += tx.amount;
+          pendingIncomeCount += 1;
+        } else if (tx.type === 'expense') {
+          pendingExpense += tx.amount;
+          pendingExpenseCount += 1;
+        }
+      } else {
+        if (tx.type === 'income') {
+          totalIncome += tx.amount;
+          incomeCount += 1;
+        } else if (tx.type === 'expense') {
+          totalExpense += tx.amount;
+          expenseCount += 1;
+        }
       }
     }
 
     const balance = totalIncome - totalExpense;
+    const projectedIncome = totalIncome + pendingIncome;
+    const projectedExpense = totalExpense + pendingExpense;
+    const projectedBalance = projectedIncome - projectedExpense;
     const spentRatio =
       totalIncome > 0
         ? Math.round((totalExpense / totalIncome) * 100)
@@ -419,6 +559,13 @@
       balance,
       incomeCount,
       expenseCount,
+      pendingIncome,
+      pendingExpense,
+      pendingIncomeCount,
+      pendingExpenseCount,
+      projectedIncome,
+      projectedExpense,
+      projectedBalance,
       spentRatio,
       savedRatio,
     };
@@ -489,12 +636,13 @@
 
   function exportToCSV(transactions, categories) {
     const catMap = new Map(categories.map((c) => [c.id, c.name]));
-    const header = ['Fecha', 'Tipo', 'Categoría', 'Descripción', 'Monto (COP)'].map(csvEscape).join(',');
+    const header = ['Fecha', 'Tipo', 'Categoría', 'Descripción', 'Monto (COP)', 'Estado'].map(csvEscape).join(',');
     const sorted = transactions.slice().sort(compareTransactionsDesc);
     const rows = sorted.map((tx) => {
       const tipo = tx.type === 'income' ? 'Ingreso' : 'Gasto';
       const catName = catMap.get(tx.categoryId) || 'Sin categoría';
-      return [tx.date, tipo, catName, tx.note || '', tx.amount].map(csvEscape).join(',');
+      const estado = normalizeStatus(tx.status) === 'pending' ? 'Pendiente' : 'Ejecutado';
+      return [tx.date, tipo, catName, tx.note || '', tx.amount, estado].map(csvEscape).join(',');
     });
     return '\uFEFF' + [header, ...rows].join('\r\n');
   }
@@ -506,6 +654,7 @@
         exportedAt: new Date().toISOString(),
         categories: state.categories,
         transactions: state.transactions,
+        recurringTemplates: Array.isArray(state.recurringTemplates) ? state.recurringTemplates : [],
       },
       null,
       2
@@ -569,21 +718,54 @@
       const cat = catMap.get(tx.categoryId);
       const validCategoryId = cat && cat.type === tx.type ? cat.id : fallbackCatId;
 
-      cleanTransactions.push({
+      const cleanTx = {
         id: typeof tx.id === 'string' && tx.id ? tx.id : generateId('tx'),
         type: tx.type,
         amount,
         categoryId: validCategoryId,
         date: tx.date,
         note: typeof tx.note === 'string' ? tx.note.trim().slice(0, 140) : '',
+        status: normalizeStatus(tx.status),
         createdAt: typeof tx.createdAt === 'string' ? tx.createdAt : new Date().toISOString(),
-      });
+      };
+      if (typeof tx.templateId === 'string' && tx.templateId.trim()) {
+        cleanTx.templateId = tx.templateId.trim();
+      }
+      cleanTransactions.push(cleanTx);
+    }
+
+    const cleanRecurring = [];
+    if (Array.isArray(parsed.recurringTemplates)) {
+      for (const tpl of parsed.recurringTemplates) {
+        if (!tpl || typeof tpl !== 'object') continue;
+        if (tpl.type !== 'income' && tpl.type !== 'expense') continue;
+        const amount = Number(tpl.amount);
+        if (!Number.isInteger(amount) || amount <= 0) continue;
+        const note = typeof tpl.note === 'string' ? tpl.note.trim().slice(0, 100) : '';
+        if (!note) continue;
+        const rawDay = Number(tpl.dayOfMonth);
+        const dayOfMonth = Number.isInteger(rawDay) && rawDay >= 1 && rawDay <= 31 ? rawDay : 1;
+        const fallbackCatId = tpl.type === 'income' ? 'otros_ingresos' : 'otros_gastos';
+        const cat = catMap.get(tpl.categoryId);
+        const validCategoryId = cat && cat.type === tpl.type ? cat.id : fallbackCatId;
+
+        cleanRecurring.push({
+          id: typeof tpl.id === 'string' && tpl.id ? tpl.id : generateId('rec'),
+          type: tpl.type,
+          amount,
+          categoryId: validCategoryId,
+          note,
+          dayOfMonth,
+          createdAt: typeof tpl.createdAt === 'string' ? tpl.createdAt : new Date().toISOString(),
+        });
+      }
     }
 
     return {
       version: 1,
       categories,
       transactions: cleanTransactions.sort(compareTransactionsDesc),
+      recurringTemplates: cleanRecurring,
     };
   }
 
@@ -603,14 +785,14 @@
     };
 
     const samples = [
-      { type: 'income', amount: 1450000, categoryId: 'salario', date: dayFor(6, 1), note: 'Quincena' },
-      { type: 'expense', amount: 480000, categoryId: 'vivienda', date: dayFor(5, 1), note: 'Arriendo y servicios' },
-      { type: 'expense', amount: 165000, categoryId: 'alimentacion', date: dayFor(4, 2), note: 'Mercado semanal en D1' },
-      { type: 'expense', amount: 32000, categoryId: 'transporte', date: dayFor(3, 2), note: 'Recarga tarjeta TransMilenio' },
-      { type: 'income', amount: 220000, categoryId: 'independiente', date: dayFor(2, 3), note: 'Trabajo freelance fin de semana' },
-      { type: 'expense', amount: 54000, categoryId: 'ocio', date: dayFor(1, 3), note: 'Cine y helado' },
-      { type: 'expense', amount: 18500, categoryId: 'alimentacion', date: safeToday, note: 'Almuerzo corrientazo' },
-      { type: 'expense', amount: 9500, categoryId: 'ocio', date: safeToday, note: 'Café de la tarde' },
+      { type: 'income', amount: 1450000, categoryId: 'salario', date: dayFor(6, 1), note: 'Quincena', status: 'executed' },
+      { type: 'expense', amount: 480000, categoryId: 'vivienda', date: dayFor(5, 1), note: 'Arriendo y servicios', status: 'pending' },
+      { type: 'expense', amount: 165000, categoryId: 'alimentacion', date: dayFor(4, 2), note: 'Mercado semanal en D1', status: 'executed' },
+      { type: 'expense', amount: 32000, categoryId: 'transporte', date: dayFor(3, 2), note: 'Recarga tarjeta TransMilenio', status: 'pending' },
+      { type: 'income', amount: 220000, categoryId: 'independiente', date: dayFor(2, 3), note: 'Trabajo freelance fin de semana', status: 'executed' },
+      { type: 'expense', amount: 54000, categoryId: 'ocio', date: dayFor(1, 3), note: 'Cine y helado', status: 'executed' },
+      { type: 'expense', amount: 18500, categoryId: 'alimentacion', date: safeToday, note: 'Almuerzo corrientazo', status: 'executed' },
+      { type: 'expense', amount: 9500, categoryId: 'ocio', date: safeToday, note: 'Café de la tarde', status: 'executed' },
     ];
 
     const baseTime = Date.now();
@@ -624,6 +806,7 @@
   const api = {
     STORAGE_KEY,
     DEFAULT_CATEGORIES,
+    normalizeStatus,
     formatCOP,
     formatAmountInput,
     parseCOPInput,
@@ -641,6 +824,9 @@
     restoreTransaction,
     addCategory,
     deleteCategory,
+    addRecurringTemplate,
+    deleteRecurringTemplate,
+    generateRecurringForMonth,
     filterTransactions,
     computeSummary,
     computeCategoryBreakdown,

@@ -1,4 +1,5 @@
 export type TxType = 'income' | 'expense';
+export type TxStatus = 'executed' | 'pending';
 
 export interface CategoryRecord {
   id: string;
@@ -16,8 +17,20 @@ export interface TransactionRecord {
   categoryId: string;
   note: string;
   date: string;
+  status: TxStatus;
+  templateId?: string | null;
   createdAt: string;
   updatedAt?: string;
+}
+
+export interface RecurringTemplateRecord {
+  id: string;
+  type: TxType;
+  amount: number;
+  categoryId: string;
+  note: string;
+  dayOfMonth: number;
+  createdAt: string;
 }
 
 export const DEFAULT_CATEGORIES: CategoryRecord[] = [
@@ -37,6 +50,17 @@ export const DEFAULT_CATEGORIES: CategoryRecord[] = [
 ];
 
 export const DEFAULT_CATEGORY_IDS = new Set(DEFAULT_CATEGORIES.map((c) => c.id));
+
+export function normalizeStatus(raw: unknown): TxStatus {
+  return raw === 'pending' ? 'pending' : 'executed';
+}
+
+export function clampDayInMonth(monthKey: string, dayOfMonth: number): string {
+  const [year, month] = monthKey.split('-').map(Number);
+  const maxDay = new Date(year, month, 0).getDate();
+  const safeDay = Math.max(1, Math.min(dayOfMonth, maxDay));
+  return `${year}-${String(month).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`;
+}
 
 export function jsonResponse(data: unknown, status = 200): Response {
   return Response.json(data, {

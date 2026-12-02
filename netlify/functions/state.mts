@@ -7,11 +7,13 @@ import {
   isValidDateISO,
   jsonResponse,
   normalizeHexColor,
+  normalizeStatus,
   readJsonBody,
   sanitizeId,
   toIsoString,
   validatePositiveInt,
   type CategoryRecord,
+  type RecurringTemplateRecord,
   type TransactionRecord,
   type TxType,
 } from '../lib/domain.mts';
@@ -33,10 +35,17 @@ export default async (req: Request, _context: Context) => {
     `;
 
     const txRows = await db.sql`
-      SELECT id, type, amount, category_id, note, tx_date, created_at, updated_at
+      SELECT id, type, amount, category_id, note, tx_date, status, template_id, created_at, updated_at
       FROM transactions
       WHERE user_id = ${user.id}
       ORDER BY tx_date DESC, created_at DESC
+    `;
+
+    const recRows = await db.sql`
+      SELECT id, type, amount, category_id, note, day_of_month, created_at
+      FROM recurring_templates
+      WHERE user_id = ${user.id}
+      ORDER BY day_of_month ASC, created_at ASC
     `;
 
     const customCategories: CategoryRecord[] = catRows.map((row: Record<string, unknown>) => ({
@@ -56,13 +65,27 @@ export default async (req: Request, _context: Context) => {
         categoryId: String(row.category_id),
         note: typeof row.note === 'string' ? row.note : '',
         date: String(row.tx_date),
+        status: normalizeStatus(row.status),
         createdAt: toIsoString(row.created_at),
       };
+      if (typeof row.template_id === 'string' && row.template_id) {
+        tx.templateId = row.template_id;
+      }
       if (row.updated_at) {
         tx.updatedAt = toIsoString(row.updated_at);
       }
       return tx;
     });
+
+    const recurringTemplates: RecurringTemplateRecord[] = recRows.map((row: Record<string, unknown>) => ({
+      id: String(row.id),
+      type: row.type === 'income' ? 'income' : 'expense',
+      amount: Number(row.amount),
+      categoryId: String(row.category_id),
+      note: typeof row.note === 'string' ? row.note : '',
+      dayOfMonth: Number(row.day_of_month) || 1,
+      createdAt: toIsoString(row.created_at),
+    }));
 
     const userName =
       user.name ||
@@ -77,6 +100,7 @@ export default async (req: Request, _context: Context) => {
       },
       categories: [...DEFAULT_CATEGORIES, ...customCategories],
       transactions,
+      recurringTemplates,
     });
   }
 
@@ -85,6 +109,7 @@ export default async (req: Request, _context: Context) => {
       mode?: string;
       categories?: Array<Record<string, unknown>>;
       transactions?: Array<Record<string, unknown>>;
+      recurringTemplates?: Array<Record<string, unknown>>;
     };
 
     try {
@@ -96,8 +121,9 @@ export default async (req: Request, _context: Context) => {
     const mode = body.mode === 'replace' ? 'replace' : 'merge';
     const rawCategories = Array.isArray(body.categories) ? body.categories : [];
     const rawTransactions = Array.isArray(body.transactions) ? body.transactions : [];
+    const rawRecurring = Array.isArray(body.recurringTemplates) ? body.recurringTemplates : [];
 
-    if (rawCategories.length > 100 || rawTransactions.length > 5000) {
+    if (rawCategories.length > 100 || rawTransactions.length > 5000 || rawRecurring.length > 200) {
       return jsonResponse({ error: 'El respaldo excede el tamaño máximo permitido.' }, 400);
     }
 
@@ -144,6 +170,10 @@ export default async (req: Request, _context: Context) => {
       const matchedCat = validCategories.get(rawCatId);
       const fallbackCat = type === 'income' ? 'otros_ingresos' : 'otros_gastos';
       const categoryId = matchedCat && matchedCat.type === type ? matchedCat.id : fallbackCat;
+      const templateId =
+        typeof item.templateId === 'string' && item.templateId.trim()
+          ? sanitizeId(item.templateId, 'rec')
+          : null;
 
       txToInsert.push({
         id: sanitizeId(item.id, 'tx'),
@@ -152,6 +182,35 @@ export default async (req: Request, _context: Context) => {
         categoryId,
         note: typeof item.note === 'string' ? item.note.trim().slice(0, 140) : '',
         date: item.date,
+        status: normalizeStatus(item.status),
+        templateId,
+        createdAt: toIsoString(item.createdAt),
+      });
+    }
+
+    const recurringToInsert: RecurringTemplateRecord[] = [];
+    for (const item of rawRecurring) {
+      if (!item || typeof item !== 'object') continue;
+      const type: TxType | null =
+        item.type === 'income' ? 'income' : item.type === 'expense' ? 'expense' : null;
+      const amount = validatePositiveInt(item.amount);
+      const note =
+        typeof item.note === 'string' ? item.note.trim().replace(/\s+/g, ' ').slice(0, 100) : '';
+      if (!type || amount <= 0 || !note) continue;
+      const rawDay = Number(item.dayOfMonth);
+      const dayOfMonth = Number.isInteger(rawDay) && rawDay >= 1 && rawDay <= 31 ? rawDay : 1;
+      const rawCatId = typeof item.categoryId === 'string' ? item.categoryId : '';
+      const matchedCat = validCategories.get(rawCatId);
+      const fallbackCat = type === 'income' ? 'otros_ingresos' : 'otros_gastos';
+      const categoryId = matchedCat && matchedCat.type === type ? matchedCat.id : fallbackCat;
+
+      recurringToInsert.push({
+        id: sanitizeId(item.id, 'rec'),
+        type,
+        amount,
+        categoryId,
+        note,
+        dayOfMonth,
         createdAt: toIsoString(item.createdAt),
       });
     }
@@ -163,6 +222,7 @@ export default async (req: Request, _context: Context) => {
       if (mode === 'replace') {
         await client.query('DELETE FROM transactions WHERE user_id = $1', [user.id]);
         await client.query('DELETE FROM user_categories WHERE user_id = $1', [user.id]);
+        await client.query('DELETE FROM recurring_templates WHERE user_id = $1', [user.id]);
       }
 
       for (const cat of customToInsert) {
@@ -174,12 +234,32 @@ export default async (req: Request, _context: Context) => {
         );
       }
 
-      for (const tx of txToInsert) {
+      for (const tpl of recurringToInsert) {
         await client.query(
-          `INSERT INTO transactions (id, user_id, type, amount, category_id, note, tx_date, created_at)
+          `INSERT INTO recurring_templates (id, user_id, type, amount, category_id, note, day_of_month, created_at)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
            ON CONFLICT (user_id, id) DO NOTHING`,
-          [tx.id, user.id, tx.type, tx.amount, tx.categoryId, tx.note, tx.date, tx.createdAt]
+          [tpl.id, user.id, tpl.type, tpl.amount, tpl.categoryId, tpl.note, tpl.dayOfMonth, tpl.createdAt]
+        );
+      }
+
+      for (const tx of txToInsert) {
+        await client.query(
+          `INSERT INTO transactions (id, user_id, type, amount, category_id, note, tx_date, status, template_id, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           ON CONFLICT (user_id, id) DO NOTHING`,
+          [
+            tx.id,
+            user.id,
+            tx.type,
+            tx.amount,
+            tx.categoryId,
+            tx.note,
+            tx.date,
+            tx.status,
+            tx.templateId ?? null,
+            tx.createdAt,
+          ]
         );
       }
 
@@ -195,6 +275,7 @@ export default async (req: Request, _context: Context) => {
       ok: true,
       importedTransactions: txToInsert.length,
       importedCategories: customToInsert.length,
+      importedRecurring: recurringToInsert.length,
     });
   }
 
@@ -204,6 +285,7 @@ export default async (req: Request, _context: Context) => {
       await client.query('BEGIN');
       await client.query('DELETE FROM transactions WHERE user_id = $1', [user.id]);
       await client.query('DELETE FROM user_categories WHERE user_id = $1', [user.id]);
+      await client.query('DELETE FROM recurring_templates WHERE user_id = $1', [user.id]);
       await client.query('COMMIT');
     } catch (err) {
       await client.query('ROLLBACK');

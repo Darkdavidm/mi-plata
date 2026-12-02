@@ -214,4 +214,120 @@ test('CSV export, JSON backup roundtrip, and demo data', () => {
   const demos = Core.createDemoTransactions('2026-12-02');
   assert.equal(demos.length, 8);
   assert.ok(demos.every((tx) => Core.isValidDateISO(tx.date) && tx.amount > 0));
+  assert.ok(demos.some((tx) => tx.status === 'pending'));
+  assert.ok(demos.some((tx) => tx.status === 'executed'));
+});
+
+test('Pending vs executed transactions, filtering, and projected summary', () => {
+  let state = Core.createInitialState();
+
+  state = Core.addTransaction(state, {
+    type: 'income',
+    amount: 2000000,
+    categoryId: 'salario',
+    note: 'Quincena',
+    date: '2026-12-01',
+    status: 'executed',
+  }).state;
+
+  const debt = Core.addTransaction(state, {
+    type: 'expense',
+    amount: 700000,
+    categoryId: 'vivienda',
+    note: 'Arriendo',
+    date: '2026-12-05',
+    status: 'pending',
+  });
+  state = debt.state;
+
+  state = Core.addTransaction(state, {
+    type: 'income',
+    amount: 300000,
+    categoryId: 'extra',
+    note: 'Pago cliente',
+    date: '2026-12-06',
+    status: 'pending',
+  }).state;
+
+  const summary = Core.computeSummary(state.transactions);
+  assert.equal(summary.totalIncome, 2000000);
+  assert.equal(summary.totalExpense, 0);
+  assert.equal(summary.balance, 2000000);
+  assert.equal(summary.pendingExpense, 700000);
+  assert.equal(summary.pendingIncome, 300000);
+  assert.equal(summary.projectedBalance, 1600000);
+
+  const pendingOnly = Core.filterTransactions(state.transactions, { status: 'pending' });
+  assert.equal(pendingOnly.length, 2);
+
+  const executedOnly = Core.filterTransactions(state.transactions, { status: 'executed' });
+  assert.equal(executedOnly.length, 1);
+
+  state = Core.updateTransaction(state, debt.transaction.id, { status: 'executed' }).state;
+  const afterSummary = Core.computeSummary(state.transactions);
+  assert.equal(afterSummary.balance, 1300000);
+  assert.equal(afterSummary.pendingExpense, 0);
+  assert.equal(afterSummary.projectedBalance, 1600000);
+});
+
+test('Recurring templates, day clamping, idempotent generation, and backup compatibility', () => {
+  let state = Core.createInitialState();
+
+  const rec1 = Core.addRecurringTemplate(state, {
+    type: 'expense',
+    amount: 450000,
+    categoryId: 'vivienda',
+    note: 'Arriendo',
+    dayOfMonth: 31,
+  });
+  state = rec1.state;
+
+  const rec2 = Core.addRecurringTemplate(state, {
+    type: 'income',
+    amount: 1500000,
+    categoryId: 'salario',
+    note: 'Nómina',
+    dayOfMonth: 15,
+  });
+  state = rec2.state;
+
+  const febGen = Core.generateRecurringForMonth(state, '2026-02');
+  state = febGen.state;
+  assert.equal(febGen.created.length, 2);
+  assert.equal(febGen.skippedCount, 0);
+  const arriendoTx = febGen.created.find((t) => t.templateId === rec1.template.id);
+  assert.equal(arriendoTx.date, '2026-02-28');
+  assert.equal(arriendoTx.status, 'pending');
+
+  const secondGen = Core.generateRecurringForMonth(state, '2026-02');
+  assert.equal(secondGen.created.length, 0);
+  assert.equal(secondGen.skippedCount, 2);
+
+  const csv = Core.exportToCSV(state.transactions, state.categories);
+  assert.ok(csv.includes('Fecha,Tipo,Categoría,Descripción,Monto (COP),Estado'));
+  assert.ok(csv.includes(',Pendiente'));
+
+  const legacyBackup = JSON.stringify({
+    version: 1,
+    categories: state.categories,
+    transactions: [
+      {
+        id: 'old_1',
+        type: 'expense',
+        amount: 12000,
+        categoryId: 'alimentacion',
+        date: '2026-12-01',
+        note: 'Café',
+      },
+    ],
+  });
+  const parsedLegacy = Core.parseBackup(legacyBackup);
+  assert.equal(parsedLegacy.transactions[0].status, 'executed');
+  assert.deepEqual(parsedLegacy.recurringTemplates, []);
+
+  const roundtrip = Core.parseBackup(Core.serializeBackup(state));
+  assert.equal(roundtrip.recurringTemplates.length, 2);
+
+  state = Core.deleteRecurringTemplate(state, rec2.template.id);
+  assert.equal(state.recurringTemplates.length, 1);
 });
